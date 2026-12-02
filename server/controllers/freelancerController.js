@@ -1,0 +1,370 @@
+// ==============================================================================
+// Freelancer Micro Jobs & Proof Verification Controller
+// Micro Job Marketplace Platform (marketplace.techfutureglobal.com)
+// Features Concurrency Locking, Race-Condition Protection, and Promotion Boost Engine.
+// ==============================================================================
+
+import { v4 as uuidv4 } from 'uuid';
+import { memoryStore } from './authController.js';
+import { ordersStore } from './buyerController.js';
+import { walletStore } from './walletController.js';
+
+// In-memory store for micro job tasks and proofs
+export const tasksStore = {
+  tasks: [
+    {
+      id: 'task-101',
+      task_code: 'TSK-100101',
+      creator_id: 'admin-001',
+      creator_type: 'buyer',
+      platform: 'facebook',
+      task_type: 'Page Follow / Like',
+      title: 'Follow Official Facebook Business Page',
+      target_link: 'https://facebook.com/techfutureglobal',
+      reward_per_task: 0.90,
+      total_quantity: 100,
+      claimed_quantity: 24,
+      completed_quantity: 18,
+      proof_type: 'screenshot',
+      proof_instructions: 'Take a clear screenshot showing the "Liked/Following" button pressed on our page. Upload screenshot link or file.',
+      deadline: new Date(Date.now() + 7 * 86400000).toISOString(),
+      status: 'active',
+      created_at: new Date().toISOString()
+    },
+    {
+      id: 'task-102',
+      task_code: 'TSK-100102',
+      creator_id: 'admin-001',
+      creator_type: 'buyer',
+      platform: 'youtube',
+      task_type: 'Channel Subscribe',
+      title: 'Subscribe to YouTube Tech Channel',
+      target_link: 'https://youtube.com/@techfutureglobal',
+      reward_per_task: 1.40,
+      total_quantity: 50,
+      claimed_quantity: 15,
+      completed_quantity: 12,
+      proof_type: 'screenshot',
+      proof_instructions: 'Subscribe to the channel, click bell icon and submit screenshot proof with your channel username.',
+      deadline: new Date(Date.now() + 5 * 86400000).toISOString(),
+      status: 'active',
+      created_at: new Date().toISOString()
+    },
+    {
+      id: 'task-103',
+      task_code: 'TSK-100103',
+      creator_id: 'admin-001',
+      creator_type: 'buyer',
+      platform: 'tiktok',
+      task_type: 'Video Like & Favorite',
+      title: 'Like and Add Video to Favorites',
+      target_link: 'https://tiktok.com/@techfutureglobal/video/1',
+      reward_per_task: 0.50,
+      total_quantity: 200,
+      claimed_quantity: 42,
+      completed_quantity: 35,
+      proof_type: 'text',
+      proof_instructions: 'Like the video, add to favorite, and submit your TikTok handle / username.',
+      deadline: new Date(Date.now() + 3 * 86400000).toISOString(),
+      status: 'active',
+      created_at: new Date().toISOString()
+    }
+  ],
+  assignments: [],
+  proofs: []
+};
+
+/**
+ * Get Available Micro Jobs for Marketplace
+ */
+export const getAvailableJobs = (req, res) => {
+  const userId = req.user ? req.user.id : null;
+  const { platform } = req.query;
+
+  let activeTasks = tasksStore.tasks.filter(t => t.status === 'active');
+  if (platform && platform !== 'all') {
+    activeTasks = activeTasks.filter(t => t.platform.toLowerCase() === platform.toLowerCase());
+  }
+
+  // Filter tasks to show user assignment state if authenticated
+  const jobs = activeTasks.map(task => {
+    const userAssignment = userId 
+      ? tasksStore.assignments.find(a => a.task_id === task.id && a.freelancer_id === userId)
+      : null;
+    
+    const remainingSlots = Math.max(0, task.total_quantity - task.completed_quantity);
+
+    return {
+      ...task,
+      remaining_slots: remainingSlots,
+      user_status: userAssignment ? userAssignment.status : 'unclaimed',
+      assignment_id: userAssignment ? userAssignment.id : null
+    };
+  });
+
+  return res.status(200).json({
+    success: true,
+    jobs
+  });
+};
+
+/**
+ * Claim Task Slot (Concurrency Locking & Race Condition Prevention)
+ */
+export const claimJob = async (req, res, next) => {
+  try {
+    const freelancerId = req.user.id;
+    const { task_id } = req.body;
+
+    if (!task_id) {
+      return res.status(400).json({ success: false, message: 'Task ID is required.' });
+    }
+
+    const task = tasksStore.tasks.find(t => t.id === task_id);
+    if (!task || task.status !== 'active') {
+      return res.status(404).json({ success: false, message: 'This job is no longer active or available.' });
+    }
+
+    // Check if freelancer already claimed or completed this task
+    const existing = tasksStore.assignments.find(
+      a => a.task_id === task_id && a.freelancer_id === freelancerId
+    );
+    if (existing) {
+      return res.status(400).json({
+        success: false,
+        message: `You have already claimed this task. Current status: ${existing.status}.`
+      });
+    }
+
+    // Atomic slot check: Prevent overselling slots
+    if (task.claimed_quantity >= task.total_quantity) {
+      return res.status(400).json({
+        success: false,
+        message: 'All available slots for this task have already been claimed by other freelancers.'
+      });
+    }
+
+    // Atomically increment claimed quantity
+    task.claimed_quantity += 1;
+
+    // Assignment expires in 2 hours
+    const expiresAt = new Date(Date.now() + 2 * 3600 * 1000).toISOString();
+    const assignmentId = uuidv4();
+
+    const newAssignment = {
+      id: assignmentId,
+      task_id: task.id,
+      task_title: task.title,
+      platform: task.platform,
+      reward_per_task: task.reward_per_task,
+      target_link: task.target_link,
+      freelancer_id: freelancerId,
+      status: 'claimed',
+      claimed_at: new Date().toISOString(),
+      expires_at: expiresAt,
+      created_at: new Date().toISOString()
+    };
+
+    tasksStore.assignments.unshift(newAssignment);
+
+    // Update freelancer profile pending count
+    if (memoryStore.profiles[freelancerId]) {
+      memoryStore.profiles[freelancerId].pending_tasks_count = 
+        (memoryStore.profiles[freelancerId].pending_tasks_count || 0) + 1;
+    }
+
+    return res.status(201).json({
+      success: true,
+      message: `Task "${task.title}" claimed successfully! You have 2 hours to submit valid proof.`,
+      assignment: newAssignment
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Submit Task Proof
+ */
+export const submitProof = async (req, res, next) => {
+  try {
+    const freelancerId = req.user.id;
+    const { assignment_id, proof_text, proof_screenshot_url } = req.body;
+
+    if (!assignment_id) {
+      return res.status(400).json({ success: false, message: 'Assignment ID is required.' });
+    }
+
+    const assignment = tasksStore.assignments.find(
+      a => a.id === assignment_id && a.freelancer_id === freelancerId
+    );
+
+    if (!assignment) {
+      return res.status(404).json({ success: false, message: 'Claimed assignment not found.' });
+    }
+
+    if (assignment.status !== 'claimed') {
+      return res.status(400).json({
+        success: false,
+        message: `This assignment has already been ${assignment.status}. Duplicate submission is strictly blocked.`
+      });
+    }
+
+    if (!proof_text && !proof_screenshot_url) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide either text proof (e.g. username/link) or a screenshot URL.'
+      });
+    }
+
+    const proofId = uuidv4();
+    const newProof = {
+      id: proofId,
+      assignment_id: assignment.id,
+      task_id: assignment.task_id,
+      task_title: assignment.task_title,
+      freelancer_id: freelancerId,
+      freelancer_username: req.user.username,
+      reward_amount: assignment.reward_per_task,
+      proof_text: proof_text || '',
+      proof_screenshot_url: proof_screenshot_url || '',
+      status: 'pending',
+      admin_feedback: '',
+      created_at: new Date().toISOString()
+    };
+
+    assignment.status = 'submitted';
+    tasksStore.proofs.unshift(newProof);
+
+    // Update pending balance in freelancer wallet
+    const wallet = memoryStore.wallets[freelancerId];
+    if (wallet) {
+      wallet.pending_balance = Number((Number(wallet.pending_balance || 0) + Number(assignment.reward_per_task)).toFixed(2));
+    }
+
+    return res.status(201).json({
+      success: true,
+      message: 'Proof submitted successfully! Admin will review your submission and release reward into your Available Balance.',
+      proof: newProof
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Post Promotion Task (Using Freelancer Non-Withdrawable Promotion Balance)
+ */
+export const postPromotionTask = async (req, res, next) => {
+  try {
+    const freelancerId = req.user.id;
+    const { platform, task_type, title, target_link, quantity, proof_instructions } = req.body;
+
+    if (!platform || !task_type || !title || !target_link || !quantity || !proof_instructions) {
+      return res.status(400).json({
+        success: false,
+        message: 'All fields are mandatory to publish a promotion task.'
+      });
+    }
+
+    const qty = parseInt(quantity, 10);
+    if (isNaN(qty) || qty <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid positive quantity required.' });
+    }
+
+    // Lookup rate
+    const rate = ordersStore.rates.find(
+      r => r.platform.toLowerCase() === platform.toLowerCase() && r.task_type.toLowerCase() === task_type.toLowerCase()
+    );
+
+    const unitPrice = rate ? Number(rate.buyer_unit_price) : 1.50;
+    const totalCost = Number((qty * unitPrice).toFixed(2));
+
+    const wallet = memoryStore.wallets[freelancerId] || { promotion_balance: 0 };
+    if (Number(wallet.promotion_balance) < totalCost) {
+      return res.status(400).json({
+        success: false,
+        message: `Insufficient Promotion Balance. Required: ৳${totalCost}, Available: ৳${wallet.promotion_balance}.`
+      });
+    }
+
+    // Deduct from Promotion Balance via Immutable Ledger
+    const balanceBefore = Number(wallet.promotion_balance);
+    wallet.promotion_balance = Number((balanceBefore - totalCost).toFixed(2));
+
+    const taskId = uuidv4();
+    const taskCode = 'TSK-' + Math.floor(100000 + Math.random() * 900000);
+    const idempotencyKey = `PROMO-${taskId}`;
+
+    const tx = {
+      id: uuidv4(),
+      wallet_id: wallet.id || uuidv4(),
+      user_id: freelancerId,
+      transaction_type: 'debit',
+      balance_type: 'promotion',
+      amount: totalCost,
+      fee: 0.00,
+      balance_before: balanceBefore,
+      balance_after: wallet.promotion_balance,
+      reference_type: 'promotion_boost',
+      reference_id: taskCode,
+      idempotency_key: idempotencyKey,
+      description: `Used ৳${totalCost} Promotion Balance to post campaign #${taskCode} (${title})`,
+      created_at: new Date().toISOString()
+    };
+
+    walletStore.transactions.unshift(tx);
+
+    const newTask = {
+      id: taskId,
+      task_code: taskCode,
+      creator_id: freelancerId,
+      creator_type: 'freelancer_promo',
+      platform,
+      task_type,
+      title,
+      target_link,
+      reward_per_task: rate ? Number(rate.freelancer_reward) : 0.90,
+      total_quantity: qty,
+      claimed_quantity: 0,
+      completed_quantity: 0,
+      proof_type: 'screenshot',
+      proof_instructions,
+      deadline: new Date(Date.now() + 7 * 86400000).toISOString(),
+      status: 'pending_approval',
+      created_at: new Date().toISOString()
+    };
+
+    tasksStore.tasks.unshift(newTask);
+
+    return res.status(201).json({
+      success: true,
+      message: `Promotion Task #${taskCode} submitted using your Promotion Balance! It will appear on the marketplace once approved by Admin.`,
+      task: newTask,
+      new_promotion_balance: wallet.promotion_balance
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Get Freelancer's Claimed & Submitted Tasks
+ */
+export const getMyTasks = (req, res) => {
+  const freelancerId = req.user.id;
+  const userAssignments = tasksStore.assignments.filter(a => a.freelancer_id === freelancerId);
+
+  const enriched = userAssignments.map(assignment => {
+    const proof = tasksStore.proofs.find(p => p.assignment_id === assignment.id);
+    return {
+      ...assignment,
+      proof: proof || null
+    };
+  });
+
+  return res.status(200).json({
+    success: true,
+    tasks: enriched
+  });
+};

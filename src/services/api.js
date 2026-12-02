@@ -1,0 +1,231 @@
+// ==============================================================================
+// Centralized API Service Client
+// Micro Job Marketplace Platform (marketplace.techfutureglobal.com)
+// Strictly routes requests through mapped aliases from src/config/dbFields.js.
+// ==============================================================================
+
+import { DB_CONFIG } from '../config/dbConfig.js';
+import { DB_TABLES, USERS_FIELDS, BUYER_ORDERS_FIELDS, PROMOTION_TASKS_FIELDS, WALLETS_FIELDS } from '../config/dbFields.js';
+
+const API_BASE = DB_CONFIG.apiBaseUrl;
+
+const getAuthHeaders = () => {
+  const token = localStorage.getItem('microjob_token');
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {})
+  };
+};
+
+const handleResponse = async (response) => {
+  let data;
+  try {
+    data = await response.json();
+  } catch (err) {
+    throw new Error('Unable to parse server response.');
+  }
+
+  if (!response.ok) {
+    const error = new Error(data.message || 'Operation could not be completed.');
+    error.status = response.status;
+    error.data = data;
+    throw error;
+  }
+
+  return data;
+};
+
+export const api = {
+  // Public & CMS
+  getSettings: () => fetch(`${API_BASE}/public/settings`).then(handleResponse),
+  getRates: () => fetch(`${API_BASE}/public/rates`).then(handleResponse),
+  getLiveTasks: () => fetch(`${API_BASE}/public/live-tasks`).then(handleResponse),
+
+  // Authentication
+  registerBuyer: (payload) => fetch(`${API_BASE}/auth/register/buyer`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  registerFreelancer: (payload) => fetch(`${API_BASE}/auth/register/freelancer`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  login: (payload) => fetch(`${API_BASE}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  getMe: () => fetch(`${API_BASE}/auth/me`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  updateProfile: (payload) => fetch(`${API_BASE}/auth/profile`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  // Buyer Operations
+  getBuyerRates: () => fetch(`${API_BASE}/buyer/rates`).then(handleResponse),
+  getPaymentMethods: () => fetch(`${API_BASE}/buyer/payment-methods`).then(handleResponse),
+  createOrder: (payload) => fetch(`${API_BASE}/buyer/orders`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  submitPayment: (payload) => fetch(`${API_BASE}/buyer/payments`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  getMyOrders: (status = 'all') => fetch(`${API_BASE}/buyer/orders?status=${status}`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  getMyPayments: () => fetch(`${API_BASE}/buyer/payments`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  // Freelancer Operations
+  getAvailableJobs: (platform = 'all') => fetch(`${API_BASE}/freelancer/jobs?platform=${platform}`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  claimJob: (taskId) => fetch(`${API_BASE}/freelancer/jobs/claim`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ task_id: taskId })
+  }).then(handleResponse),
+
+  submitProof: (payload) => fetch(`${API_BASE}/freelancer/jobs/submit-proof`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  postPromotionTask: (payload) => fetch(`${API_BASE}/freelancer/tasks/post-promo`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  getMyTasks: () => fetch(`${API_BASE}/freelancer/my-tasks`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  // Multi-Balance Wallet & Withdrawals
+  getWalletSummary: () => fetch(`${API_BASE}/wallet/summary`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  requestWithdrawal: (payload) => fetch(`${API_BASE}/wallet/withdraw`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  // Admin Dashboard Operations (100% English UI)
+  getAdminOverview: () => fetch(`${API_BASE}/admin/overview`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  getAllUsers: (role = 'all', status = 'all') => fetch(`${API_BASE}/admin/users?role=${role}&status=${status}`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  updateUserStatus: (userId, status) => fetch(`${API_BASE}/admin/users/${userId}/status`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ status })
+  }).then(handleResponse),
+
+  getAllPayments: () => fetch(`${API_BASE}/admin/payments`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  verifyPayment: (paymentId, payload) => fetch(`${API_BASE}/admin/payments/${paymentId}/verify`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  getAllProofs: () => fetch(`${API_BASE}/admin/proofs`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  verifyProof: (proofId, payload) => fetch(`${API_BASE}/admin/proofs/${proofId}/verify`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  getAllWithdrawals: () => fetch(`${API_BASE}/admin/withdrawals`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  processWithdrawal: (withdrawalId, payload) => fetch(`${API_BASE}/admin/withdrawals/${withdrawalId}/process`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  updateRate: (rateId, payload) => fetch(`${API_BASE}/admin/rates/${rateId}`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  updatePaymentMethod: (code, payload) => fetch(`${API_BASE}/admin/payment-methods/${code}`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  getCmsSettings: () => fetch(`${API_BASE}/admin/settings`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  updateCmsSettings: (payload) => fetch(`${API_BASE}/admin/settings`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  getAuditLogs: () => fetch(`${API_BASE}/admin/audit-logs`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  getReconciliationReport: () => fetch(`${API_BASE}/admin/reconciliation`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  getExportUrl: (type) => `${API_BASE}/admin/export/${type}`,
+
+  // Support
+  getTickets: () => fetch(`${API_BASE}/support/tickets`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  createTicket: (payload) => fetch(`${API_BASE}/support/tickets`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  getTicketMessages: (ticketId) => fetch(`${API_BASE}/support/tickets/${ticketId}/messages`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  sendTicketMessage: (ticketId, payload) => fetch(`${API_BASE}/support/tickets/${ticketId}/messages`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse)
+};
