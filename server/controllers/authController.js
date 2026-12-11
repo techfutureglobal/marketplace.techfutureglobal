@@ -10,6 +10,7 @@ import { supabase, teachfutureSupabase } from '../config/db.js';
 import { DB_TABLES, USERS_FIELDS, WALLETS_FIELDS, FREELANCER_PROFILES_FIELDS, BUYER_PROFILES_FIELDS } from '../../src/config/dbFields.js';
 import { PLATFORM_CONFIG } from '../../src/config/dbConfig.js';
 import { walletStore } from './walletController.js';
+import { getFreelancerRankSummary } from '../config/rankEngine.js';
 import dotenv from 'dotenv';
 dotenv.config();
 
@@ -632,6 +633,10 @@ export const getMe = async (req, res, next) => {
       } catch (e) {}
     }
 
+    const rankSummary = user.role === 'freelancer'
+      ? getFreelancerRankSummary(userId, profile || {}, walletStore.transactions || [])
+      : null;
+
     return res.status(200).json({
       success: true,
       user: {
@@ -647,7 +652,10 @@ export const getMe = async (req, res, next) => {
         created_at: user.created_at
       },
       wallet,
-      profile: profile || {}
+      profile: {
+        ...(profile || {}),
+        ...(rankSummary ? { rank_summary: rankSummary } : {})
+      }
     });
   } catch (err) {
     next(err);

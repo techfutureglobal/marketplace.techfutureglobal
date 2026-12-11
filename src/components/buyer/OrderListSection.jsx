@@ -128,9 +128,9 @@ export const OrderListSection = ({ orders = [], isLoading = false, onPayClick })
                       </a>
                     </td>
 
-                    <td className="p-4 min-w-[160px]">
+                    <td className="p-4 min-w-[180px]">
                       <div className="flex justify-between text-xs font-semibold mb-1">
-                        <span>{order.completed_quantity} / {order.quantity}</span>
+                        <span>Completed: {order.completed_quantity} / {order.quantity}</span>
                         <span className="text-teal-700 dark:text-teal-400">{progress}%</span>
                       </div>
                       <div className="w-full bg-slate-200 dark:bg-gray-800 rounded-full h-2 overflow-hidden">
@@ -139,8 +139,9 @@ export const OrderListSection = ({ orders = [], isLoading = false, onPayClick })
                           style={{ width: `${progress}%` }}
                         />
                       </div>
-                      <div className="mt-1 text-[10px] text-slate-400">
-                        Remaining: {order.remaining_quantity}
+                      <div className="mt-1 flex justify-between text-[10px] text-slate-500 dark:text-gray-400">
+                        <span>Ordered: {order.quantity}</span>
+                        <span>Remaining: {order.remaining_quantity}</span>
                       </div>
                     </td>
 
@@ -148,16 +149,25 @@ export const OrderListSection = ({ orders = [], isLoading = false, onPayClick })
                       ৳{Number(order.total_amount).toFixed(2)}
                     </td>
 
-                    <td className="p-4">
-                      <span className={`px-2.5 py-1 text-xs font-bold rounded uppercase ${statusBadgeClass}`}>
-                        {order.status.replace('_', ' ')}
-                      </span>
-                      {order.status === 'pending_payment' && paymentSubmitted && (
-                        <div className="text-[10px] text-amber-600 dark:text-amber-400 mt-1 font-semibold flex items-center gap-1">
-                          <Clock className="w-3 h-3" />
-                          Payment Verification Pending
-                        </div>
-                      )}
+                    <td className="p-4 space-y-1">
+                      <div>
+                        <span className={`px-2.5 py-1 text-xs font-bold rounded uppercase ${statusBadgeClass}`}>
+                          Work: {order.status.replace('_', ' ')}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-semibold">
+                        {order.payment?.status === 'approved' || order.status === 'active' || order.status === 'completed' ? (
+                          <span className="text-emerald-700 dark:text-emerald-400">Payment: Paid</span>
+                        ) : order.payment?.status === 'rejected' ? (
+                          <span className="text-rose-600 dark:text-rose-400">Payment: Rejected</span>
+                        ) : paymentSubmitted ? (
+                          <span className="text-amber-600 dark:text-amber-400 inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3" /> Payment: Verifying
+                          </span>
+                        ) : (
+                          <span className="text-slate-500 dark:text-gray-400">Payment: Unpaid</span>
+                        )}
+                      </div>
                     </td>
 
                     <td className="p-4 text-right">

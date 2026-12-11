@@ -20,19 +20,20 @@ const getEnv = (key, fallback) => {
 // Supabase REST client configuration
 export const DB_CONFIG = {
   driver: getEnv('VITE_DB_DRIVER', 'supabase'),
-  supabaseUrl: getEnv('VITE_SUPABASE_URL', 'https://fmxrcthfkkvyqswhmcwg.supabase.co'),
-  supabaseAnonKey: getEnv('VITE_SUPABASE_ANON_KEY', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZteHJjdGhma2t2eXFzd2htY3dnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODUzOTIyMTYsImV4cCI6MjEwMDk2ODIxNn0.2WyR7iC_8XN1fIeRE8B0xpfdijGjyrwrVPRIetPwcsE'),
+  supabaseUrl: getEnv('VITE_SUPABASE_URL', 'https://mgifpeeszfnxpocuirxd.supabase.co'),
+  supabaseAnonKey: getEnv('VITE_SUPABASE_ANON_KEY', 'sb_publishable_nsIxQU-r_Z8MiWv59IFbtA_qXmgl6ae'),
   apiBaseUrl: getEnv('VITE_API_BASE_URL', '/api'),
   tables: DB_TABLES
 };
 
-// Storage configuration (Cloudinary / R2 / S3 zero-downtime abstraction)
+// Storage configuration (Backblaze B2 / Cloudinary / R2 / S3 zero-downtime abstraction)
 export const STORAGE_CONFIG = {
-  provider: getEnv('VITE_STORAGE_PROVIDER', 'cloudinary'),
+  provider: getEnv('VITE_STORAGE_PROVIDER', 'b2'),
   cloudinaryCloudName: getEnv('VITE_CLOUDINARY_CLOUD_NAME', 'w0snfxnz'),
   cloudinaryUploadPreset: getEnv('VITE_CLOUDINARY_UPLOAD_PRESET', 'techfuture_preset'),
   cdnBaseUrl: getEnv('VITE_CLOUDINARY_CDN_BASE', 'https://res.cloudinary.com/w0snfxnz/image/upload'),
-  s3CdnBaseUrl: getEnv('VITE_S3_CDN_BASE_URL', '')
+  s3CdnBaseUrl: getEnv('VITE_S3_CDN_BASE_URL', ''),
+  b2ProxyBaseUrl: `${getEnv('VITE_API_BASE_URL', '/api')}/storage/file`
 };
 
 // Zero-downtime asset URL resolver
@@ -40,6 +41,9 @@ export const resolveStorageUrl = (pathOrUrl) => {
   if (!pathOrUrl) return '';
   if (pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://') || pathOrUrl.startsWith('data:')) {
     return pathOrUrl;
+  }
+  if (STORAGE_CONFIG.provider === 'b2') {
+    return `${STORAGE_CONFIG.b2ProxyBaseUrl}/${pathOrUrl.replace(/^\//, '')}`;
   }
   if (STORAGE_CONFIG.provider === 'cloudinary') {
     return `${STORAGE_CONFIG.cdnBaseUrl}/${pathOrUrl.replace(/^\//, '')}`;
@@ -54,7 +58,7 @@ export const PLATFORM_CONFIG = {
   FREELANCER_SIGNUP_BONUS: 100.00,
   COMPULSORY_CONTRIBUTION_DEFAULT: 500.00,
   WITHDRAWAL_CONTRIBUTION_PERCENT: 10.00,
-  MIN_WITHDRAWAL: 200.00,
+  MIN_WITHDRAWAL: 100.00,
   SUPPORT_PHONE: '+880 1844-288015',
   SUPPORT_EMAIL: 'support@techfutureglobal.com'
 };

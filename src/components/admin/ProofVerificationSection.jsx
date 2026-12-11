@@ -34,21 +34,25 @@ export const ProofVerificationSection = () => {
 
   const handleVerify = async (proofId, action, username, reward) => {
     const isApprove = action === 'approve';
-    const confirmed = await showConfirmModal({
-      title: `${isApprove ? 'Approve' : 'Reject'} Task Proof`,
-      message: `Are you sure you want to ${action} this proof for ${username}? ${
-        isApprove ? `This will credit ৳${Number(reward).toFixed(2)} to their withdrawable balance.` : 'This will mark the task as rejected.'
-      }`,
-      type: isApprove ? 'success' : 'danger'
-    });
-
-    if (!confirmed) return;
+    if (!isApprove) {
+      const confirmed = await showConfirmModal({
+        title: 'Reject Task Proof',
+        message: `Are you sure you want to reject this proof for ${username}? This will mark the task as rejected.`,
+        type: 'danger'
+      });
+      if (!confirmed) return;
+    }
 
     try {
       const res = await api.verifyProof(proofId, { action });
       if (res.success) {
         showToast(res.message, 'success');
-        fetchProofs();
+        if (isApprove) {
+          // Immediately clear the approved submission from the queue
+          setProofs(prev => prev.filter(item => item.id !== proofId));
+        } else {
+          fetchProofs();
+        }
       }
     } catch (err) {
       showToast(err.message || 'Operation failed.', 'danger');

@@ -56,7 +56,7 @@ export const getPaymentMethods = (req, res) => {
 export const createOrder = async (req, res, next) => {
   try {
     const buyerId = req.user.id;
-    const { platform, task_type, target_link, quantity, non_refundable_consent, notes } = req.body;
+    const { platform, task_type, target_link, image_url, quantity, non_refundable_consent, notes } = req.body;
 
     if (!platform || !task_type || !target_link || !quantity) {
       return res.status(400).json({
@@ -111,6 +111,7 @@ export const createOrder = async (req, res, next) => {
       platform,
       task_type,
       target_link,
+      image_url: image_url || '',
       quantity: qty,
       unit_price,
       total_amount,

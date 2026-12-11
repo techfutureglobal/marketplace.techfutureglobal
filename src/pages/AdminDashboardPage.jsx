@@ -18,6 +18,9 @@ import { OrderVerificationSection } from '../components/admin/OrderVerificationS
 import { ProofVerificationSection } from '../components/admin/ProofVerificationSection.jsx';
 import { WithdrawalManagementSection } from '../components/admin/WithdrawalManagementSection.jsx';
 import { PlatformRatesSection } from '../components/admin/PlatformRatesSection.jsx';
+import { RankManagementSection } from '../components/admin/RankManagementSection.jsx';
+import { OrderTaskMonitoringSection } from '../components/admin/OrderTaskMonitoringSection.jsx';
+import { LeaderboardManagementSection } from '../components/admin/LeaderboardManagementSection.jsx';
 import { PaymentGatewaySettingsSection } from '../components/admin/PaymentGatewaySettingsSection.jsx';
 import { DynamicSettingsCMSSection } from '../components/admin/DynamicSettingsCMSSection.jsx';
 import { ReconciliationReportsSection } from '../components/admin/ReconciliationReportsSection.jsx';
@@ -60,9 +63,12 @@ export const AdminDashboardPage = () => {
     { id: 'overview', label: 'Overview' },
     { id: 'users', label: 'Users' },
     { id: 'payments', label: 'Payments' },
+    { id: 'monitoring', label: 'Orders & Tasks' },
     { id: 'proofs', label: 'Task Proofs' },
     { id: 'withdrawals', label: 'Withdrawals' },
     { id: 'rates', label: 'Rates Matrix' },
+    { id: 'ranks', label: 'Ranks & Daily Caps' },
+    { id: 'leaderboard', label: 'Top 50 Leaderboard' },
     { id: 'gateways', label: 'Payment Gateways' },
     { id: 'cms', label: 'CMS Settings' },
     { id: 'reconciliation', label: 'Reconciliation & Exports' },
@@ -106,6 +112,9 @@ export const AdminDashboardPage = () => {
         {/* Section 3: Buyer Payment Audit & Auto-publishing */}
         {activeTab === 'payments' && <OrderVerificationSection />}
 
+        {/* Section 3.5: Order & Task Monitoring / Moderation */}
+        {activeTab === 'monitoring' && <OrderTaskMonitoringSection />}
+
         {/* Section 4: Freelancer Task Proof Approvals */}
         {activeTab === 'proofs' && <ProofVerificationSection />}
 
@@ -114,6 +123,12 @@ export const AdminDashboardPage = () => {
 
         {/* Section 6: Platform Rates Matrix */}
         {activeTab === 'rates' && <PlatformRatesSection />}
+
+        {/* Section 6.5: Freelancer Ranks & Daily Earning Caps */}
+        {activeTab === 'ranks' && <RankManagementSection />}
+
+        {/* Section 6.75: Top 50 Leaderboard Management */}
+        {activeTab === 'leaderboard' && <LeaderboardManagementSection />}
 
         {/* Section 7: Mobile Banking Gateways Settings */}
         {activeTab === 'gateways' && <PaymentGatewaySettingsSection />}

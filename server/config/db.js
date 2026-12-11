@@ -11,8 +11,8 @@ import { createClient } from '@supabase/supabase-js';
 import dotenv from 'dotenv';
 dotenv.config();
 
-const supabaseUrl = process.env.SUPABASE_URL || 'https://fmxrcthfkkvyqswhmcwg.supabase.co';
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZteHJjdGhma2t2eXFzd2htY3dnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODUzOTIyMTYsImV4cCI6MjEwMDk2ODIxNn0.2WyR7iC_8XN1fIeRE8B0xpfdijGjyrwrVPRIetPwcsE';
+const supabaseUrl = process.env.SUPABASE_URL || 'https://mgifpeeszfnxpocuirxd.supabase.co';
+const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || 'sb_publishable_nsIxQU-r_Z8MiWv59IFbtA_qXmgl6ae';
 
 // Primary Marketplace Supabase REST Client
 export const supabase = createClient(supabaseUrl, supabaseKey, {

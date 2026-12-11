@@ -9,6 +9,8 @@ import { memoryStore } from './authController.js';
 import { ordersStore } from './buyerController.js';
 import { tasksStore } from './freelancerController.js';
 import { walletStore } from './walletController.js';
+import { deleteFromB2 } from '../config/storage.js';
+import { rankStore, resolveFreelancerTier } from '../config/rankEngine.js';
 
 export const adminStore = {
   cmsSettings: {
@@ -202,6 +204,7 @@ export const verifyPayment = async (req, res, next) => {
           task_type: order.task_type,
           title: `${order.platform.toUpperCase()} - ${order.task_type}`,
           target_link: order.target_link,
+          image_url: order.image_url || '',
           reward_per_task: freelancerReward,
           total_quantity: order.quantity,
           claimed_quantity: 0,
@@ -334,6 +337,10 @@ export const verifyProof = async (req, res, next) => {
         task.completed_quantity = (task.completed_quantity || 0) + 1;
         if (task.completed_quantity >= task.total_quantity) {
           task.status = 'completed';
+          if (task.image_url) {
+            await deleteFromB2(task.image_url);
+            task.image_url = '';
+          }
         }
       }
 
@@ -357,21 +364,33 @@ export const verifyProof = async (req, res, next) => {
         prof.total_earned = Number((Number(prof.total_earned || 0) + reward).toFixed(2));
       }
 
+      // Auto-clear all temporary proof data & B2 screenshot after single-click approval
+      if (proof.proof_screenshot_url) {
+        await deleteFromB2(proof.proof_screenshot_url);
+      }
+      const clearedProofId = proof.id;
+      const clearedFreelancer = proof.freelancer_username;
+      const proofIndex = tasksStore.proofs.findIndex(p => p.id === proofId);
+      if (proofIndex !== -1) {
+        tasksStore.proofs.splice(proofIndex, 1);
+      }
+
       adminStore.auditLogs.unshift({
         id: uuidv4(),
         table_name: 'task_proofs',
-        record_id: proofId,
-        action: 'PROOF_APPROVE',
+        record_id: clearedProofId,
+        action: 'PROOF_APPROVE_AND_CLEAR',
         admin_username: req.user.username,
-        details: `Approved proof for ${proof.freelancer_username}. Credited ৳${reward} to withdrawable balance.`,
+        details: `Approved proof for ${clearedFreelancer}. Credited ৳${reward} to withdrawable balance and auto-cleared proof data.`,
         ip_address: req.ip || '127.0.0.1',
         created_at: new Date().toISOString()
       });
 
       return res.status(200).json({
         success: true,
-        message: `Proof approved! ৳${reward.toFixed(2)} released to freelancer wallet.`,
-        proof
+        cleared: true,
+        message: `Proof approved! ৳${reward.toFixed(2)} released to freelancer wallet and submission data cleared.`,
+        proofId: clearedProofId
       });
     } else if (action === 'reject') {
       proof.status = 'rejected';
@@ -600,5 +619,417 @@ export const getAuditLogs = (req, res) => {
   return res.status(200).json({
     success: true,
     logs: adminStore.auditLogs
+  });
+};
+
+/**
+ * Get All Freelancer Rank Tiers & Daily Earning Caps
+ */
+export const getRankTiers = (req, res) => {
+  const sorted = [...rankStore.tiers].sort((a, b) => a.level - b.level);
+  const freelancers = memoryStore.users
+    .filter(u => u.role === 'freelancer')
+    .map(u => {
+      const prof = memoryStore.profiles[u.id] || {};
+      const activeTier = resolveFreelancerTier(prof);
+      return {
+        id: u.id,
+        username: u.username,
+        email: u.email,
+        completed_tasks_count: prof.completed_tasks_count || 0,
+        total_earned: prof.total_earned || 0,
+        assigned_rank_level: prof.assigned_rank_level || null,
+        effective_rank_level: activeTier.level,
+        effective_rank_name: activeTier.name
+      };
+    });
+
+  return res.status(200).json({
+    success: true,
+    ranks: sorted,
+    freelancers
+  });
+};
+
+/**
+ * Update Rank Tier (Name, Daily Earning Cap, Reward Rate, Eligibility Criteria)
+ */
+export const updateRankTier = (req, res) => {
+  const levelNum = parseInt(req.params.level, 10);
+  const tier = rankStore.tiers.find(t => Number(t.level) === levelNum);
+
+  if (!tier) {
+    return res.status(404).json({ success: false, message: 'Rank tier not found.' });
+  }
+
+  const {
+    name,
+    daily_earning_cap,
+    reward_rate_percent,
+    min_completed_tasks,
+    min_total_earned,
+    min_rating
+  } = req.body;
+
+  if (name !== undefined && String(name).trim()) tier.name = String(name).trim();
+  if (daily_earning_cap !== undefined) tier.daily_earning_cap = Math.max(0, Number(daily_earning_cap));
+  if (reward_rate_percent !== undefined) tier.reward_rate_percent = Math.max(10, Number(reward_rate_percent));
+  if (min_completed_tasks !== undefined) tier.min_completed_tasks = Math.max(0, parseInt(min_completed_tasks, 10) || 0);
+  if (min_total_earned !== undefined) tier.min_total_earned = Math.max(0, Number(min_total_earned));
+  if (min_rating !== undefined) tier.min_rating = Math.min(5, Math.max(0, Number(min_rating)));
+
+  adminStore.auditLogs.unshift({
+    id: uuidv4(),
+    table_name: 'rank_tiers',
+    record_id: String(tier.level),
+    action: 'RANK_TIER_UPDATE',
+    admin_username: req.user.username,
+    details: `Updated ${tier.name}: Daily Cap ৳${tier.daily_earning_cap}, Reward Rate ${tier.reward_rate_percent}%, Min Tasks ${tier.min_completed_tasks}.`,
+    ip_address: req.ip || '127.0.0.1',
+    created_at: new Date().toISOString()
+  });
+
+  return res.status(200).json({
+    success: true,
+    message: `${tier.name} updated successfully.`,
+    rank: tier
+  });
+};
+
+/**
+ * Create a New Rank Tier
+ */
+export const createRankTier = (req, res) => {
+  const {
+    level,
+    name,
+    daily_earning_cap,
+    reward_rate_percent,
+    min_completed_tasks,
+    min_total_earned,
+    min_rating
+  } = req.body;
+
+  const levelNum = parseInt(level, 10);
+  if (!levelNum || !name || daily_earning_cap === undefined) {
+    return res.status(400).json({
+      success: false,
+      message: 'Rank Level, Name, and Daily Earning Cap are required.'
+    });
+  }
+
+  if (rankStore.tiers.some(t => Number(t.level) === levelNum)) {
+    return res.status(409).json({
+      success: false,
+      message: `Rank Level ${levelNum} already exists.`
+    });
+  }
+
+  const newTier = {
+    level: levelNum,
+    name: String(name).trim(),
+    daily_earning_cap: Math.max(0, Number(daily_earning_cap)),
+    reward_rate_percent: Math.max(10, Number(reward_rate_percent || 100)),
+    min_completed_tasks: Math.max(0, parseInt(min_completed_tasks || '0', 10)),
+    min_total_earned: Math.max(0, Number(min_total_earned || 0)),
+    min_rating: Math.min(5, Math.max(0, Number(min_rating || 0)))
+  };
+
+  rankStore.tiers.push(newTier);
+
+  return res.status(201).json({
+    success: true,
+    message: `${newTier.name} created successfully.`,
+    rank: newTier
+  });
+};
+
+/**
+ * Manually Assign or Reset a Freelancer's Rank Level
+ */
+export const updateUserRank = (req, res) => {
+  const { userId } = req.params;
+  const { rank_level } = req.body; // null or number
+
+  const user = memoryStore.users.find(u => u.id === userId);
+  if (!user) {
+    return res.status(404).json({ success: false, message: 'User not found.' });
+  }
+
+  if (!memoryStore.profiles[userId]) {
+    memoryStore.profiles[userId] = {
+      completed_tasks_count: 0,
+      pending_tasks_count: 0,
+      total_earned: 0,
+      rating: 5.0
+    };
+  }
+
+  if (rank_level === null || rank_level === '' || rank_level === 'auto') {
+    memoryStore.profiles[userId].assigned_rank_level = null;
+  } else {
+    memoryStore.profiles[userId].assigned_rank_level = parseInt(rank_level, 10);
+  }
+
+  const activeTier = resolveFreelancerTier(memoryStore.profiles[userId]);
+
+  return res.status(200).json({
+    success: true,
+    message: `${user.username} is now on ${activeTier.name}.`,
+    effective_rank: activeTier
+  });
+};
+
+/**
+ * Adjust User Wallet Balance (Credit or Debit Promotion / Withdrawable / Available)
+ */
+export const adjustUserBalance = (req, res) => {
+  const { userId } = req.params;
+  const { balance_type = 'withdrawable', action = 'credit', amount, reason } = req.body;
+
+  const user = memoryStore.users.find(u => u.id === userId);
+  if (!user) {
+    return res.status(404).json({ success: false, message: 'User not found.' });
+  }
+
+  const numAmount = Number(parseFloat(amount || '0').toFixed(2));
+  if (isNaN(numAmount) || numAmount <= 0) {
+    return res.status(400).json({ success: false, message: 'Amount must be greater than zero.' });
+  }
+
+  if (!memoryStore.wallets[userId]) {
+    memoryStore.wallets[userId] = {
+      id: uuidv4(),
+      user_id: userId,
+      promotion_balance: 0,
+      pending_balance: 0,
+      available_balance: 0,
+      withdrawable_balance: 0,
+      currency: 'BDT'
+    };
+  }
+
+  const wallet = memoryStore.wallets[userId];
+  const field =
+    balance_type === 'promotion'
+      ? 'promotion_balance'
+      : balance_type === 'available'
+      ? 'available_balance'
+      : 'withdrawable_balance';
+
+  const before = Number(wallet[field] || 0);
+  const delta = action === 'debit' ? -numAmount : numAmount;
+  const after = Math.max(0, Number((before + delta).toFixed(2)));
+  wallet[field] = after;
+
+  if (field === 'withdrawable_balance' && action === 'credit') {
+    wallet.available_balance = Number(((wallet.available_balance || 0) + numAmount).toFixed(2));
+  }
+
+  walletStore.transactions.unshift({
+    id: uuidv4(),
+    wallet_id: wallet.id,
+    user_id: userId,
+    transaction_type: action === 'debit' ? 'debit' : 'credit',
+    balance_type,
+    amount: numAmount,
+    fee: 0,
+    balance_before: before,
+    balance_after: after,
+    reference_type: req.body.reference_type || 'admin_adjustment',
+    reference_id: `ADM-${Date.now()}`,
+    idempotency_key: `ADM-BAL-${userId}-${Date.now()}`,
+    description: reason || `Admin ${action} of ৳${numAmount.toFixed(2)} (${balance_type})`,
+    created_at: new Date().toISOString()
+  });
+
+  adminStore.auditLogs.unshift({
+    id: uuidv4(),
+    table_name: 'wallets',
+    record_id: userId,
+    action: `BALANCE_${action.toUpperCase()}`,
+    admin_username: req.user.username,
+    details: `${action.toUpperCase()} ৳${numAmount.toFixed(2)} (${balance_type}) for ${user.username}. Reason: ${reason || 'Admin balance management'}`,
+    ip_address: req.ip || '127.0.0.1',
+    created_at: new Date().toISOString()
+  });
+
+  return res.status(200).json({
+    success: true,
+    message: `Updated ${user.username}'s ${balance_type} balance to ৳${after.toFixed(2)}.`,
+    wallet
+  });
+};
+
+/**
+ * Get All Buyer Orders & Marketplace Tasks for Monitoring & Moderation
+ */
+export const getOrderAndTaskMonitoring = (req, res) => {
+  const enrichedOrders = (ordersStore.orders || []).map(o => {
+    const buyer = memoryStore.users.find(u => u.id === o.buyer_id);
+    const payment = (ordersStore.payments || []).find(p => p.order_id === o.id);
+    return {
+      ...o,
+      buyer_username: buyer?.username || 'Unknown',
+      payment_status: payment?.status || 'unpaid'
+    };
+  });
+
+  const enrichedTasks = (tasksStore.tasks || []).map(t => {
+    const creator = memoryStore.users.find(u => u.id === t.creator_id);
+    return {
+      ...t,
+      creator_username: creator?.username || 'System'
+    };
+  });
+
+  return res.status(200).json({
+    success: true,
+    orders: enrichedOrders,
+    tasks: enrichedTasks
+  });
+};
+
+/**
+ * Moderate Marketplace Task (Approve, Pause, Activate, Complete, or Delete)
+ */
+export const moderateTask = async (req, res) => {
+  const { taskId } = req.params;
+  const { action } = req.body; // 'active' | 'paused' | 'completed' | 'delete'
+
+  const idx = tasksStore.tasks.findIndex(t => t.id === taskId);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: 'Task not found.' });
+  }
+
+  const task = tasksStore.tasks[idx];
+
+  if (action === 'delete') {
+    if (task.image_url) {
+      await deleteFromB2(task.image_url);
+    }
+    tasksStore.tasks.splice(idx, 1);
+
+    adminStore.auditLogs.unshift({
+      id: uuidv4(),
+      table_name: 'promotion_tasks',
+      record_id: taskId,
+      action: 'TASK_DELETE',
+      admin_username: req.user.username,
+      details: `Deleted task "${task.title}" (${task.task_code}).`,
+      ip_address: req.ip || '127.0.0.1',
+      created_at: new Date().toISOString()
+    });
+
+    return res.status(200).json({ success: true, message: 'Task removed successfully.' });
+  }
+
+  if (['active', 'paused', 'completed'].includes(action)) {
+    task.status = action;
+    adminStore.auditLogs.unshift({
+      id: uuidv4(),
+      table_name: 'promotion_tasks',
+      record_id: taskId,
+      action: `TASK_${action.toUpperCase()}`,
+      admin_username: req.user.username,
+      details: `Changed task "${task.title}" status to ${action}.`,
+      ip_address: req.ip || '127.0.0.1',
+      created_at: new Date().toISOString()
+    });
+
+    return res.status(200).json({ success: true, message: `Task marked as ${action}.`, task });
+  }
+
+  return res.status(400).json({ success: false, message: 'Invalid moderation action.' });
+};
+
+/**
+ * Admin Top 50 Leaderboard Management
+ */
+export const getAdminLeaderboard = (req, res) => {
+  const period = String(req.query.period || 'all').toLowerCase();
+  const now = Date.now();
+  const startOfToday = new Date();
+  startOfToday.setUTCHours(0, 0, 0, 0);
+
+  let cutoffMs = 0;
+  if (period === 'daily') cutoffMs = startOfToday.getTime();
+  else if (period === 'weekly') cutoffMs = now - 7 * 86400000;
+  else if (period === 'monthly') cutoffMs = now - 30 * 86400000;
+
+  const earningRefTypes = [
+    'task_reward',
+    'micro_job',
+    'daily_task_reward',
+    'daily_task',
+    'sponsor_bonus',
+    'team_bonus',
+    'rank_incentive',
+    'business_club'
+  ];
+
+  const earningsMap = {};
+  for (const tx of walletStore.transactions || []) {
+    if (tx.transaction_type !== 'credit' || !earningRefTypes.includes(tx.reference_type)) {
+      continue;
+    }
+    const txTime = new Date(tx.created_at || 0).getTime();
+    if (cutoffMs > 0 && txTime < cutoffMs) continue;
+    earningsMap[tx.user_id] = Number(((earningsMap[tx.user_id] || 0) + Number(tx.amount || 0)).toFixed(2));
+  }
+
+  const rows = memoryStore.users
+    .filter(u => u.role === 'freelancer')
+    .map(u => {
+      const prof = memoryStore.profiles[u.id] || {};
+      const tier = resolveFreelancerTier(prof);
+      const earned = period === 'all'
+        ? Math.max(earningsMap[u.id] || 0, Number(prof.total_earned || 0))
+        : (earningsMap[u.id] || 0);
+
+      return {
+        user_id: u.id,
+        username: u.username,
+        email: u.email,
+        rank_name: tier.name,
+        completed_tasks_count: prof.completed_tasks_count || 0,
+        earned_amount: Number(earned.toFixed(2)),
+        leaderboard_excluded: Boolean(u.leaderboard_excluded)
+      };
+    })
+    .sort((a, b) => b.earned_amount - a.earned_amount)
+    .slice(0, 50)
+    .map((item, idx) => ({ position: idx + 1, ...item }));
+
+  return res.status(200).json({ success: true, period, leaderboard: rows });
+};
+
+/**
+ * Toggle Freelancer Exclusion from Public Top 50 Leaderboard
+ */
+export const toggleLeaderboardExclusion = (req, res) => {
+  const { userId } = req.params;
+  const user = memoryStore.users.find(u => u.id === userId);
+  if (!user) {
+    return res.status(404).json({ success: false, message: 'User not found.' });
+  }
+
+  user.leaderboard_excluded = !Boolean(user.leaderboard_excluded);
+
+  adminStore.auditLogs.unshift({
+    id: uuidv4(),
+    table_name: 'users',
+    record_id: userId,
+    action: user.leaderboard_excluded ? 'LEADERBOARD_EXCLUDE' : 'LEADERBOARD_INCLUDE',
+    admin_username: req.user.username,
+    details: `${user.leaderboard_excluded ? 'Excluded' : 'Reinstated'} ${user.username} on Top 50 Leaderboard.`,
+    ip_address: req.ip || '127.0.0.1',
+    created_at: new Date().toISOString()
+  });
+
+  return res.status(200).json({
+    success: true,
+    message: `${user.username} ${user.leaderboard_excluded ? 'excluded from' : 'reinstated to'} Top 50 Leaderboard.`,
+    leaderboard_excluded: user.leaderboard_excluded
   });
 };

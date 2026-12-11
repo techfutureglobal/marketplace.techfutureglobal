@@ -20,7 +20,7 @@ export const WalletWithdrawSection = ({ onWithdrawalSuccess }) => {
 
   const [paymentMethod, setPaymentMethod] = useState('bkash');
   const [accountNumber, setAccountNumber] = useState('');
-  const [amount, setAmount] = useState('200');
+  const [amount, setAmount] = useState('100');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const fetchWallet = async () => {
@@ -45,7 +45,7 @@ export const WalletWithdrawSection = ({ onWithdrawalSuccess }) => {
   const contributionPercent = Number(walletData?.config?.contribution_percent || 10.00);
   const contributionAmount = Number(((reqAmount * contributionPercent) / 100).toFixed(2));
   const netPayout = Number((reqAmount - contributionAmount).toFixed(2));
-  const minWithdrawal = Number(walletData?.config?.min_withdrawal || 200.00);
+  const minWithdrawal = Number(walletData?.config?.min_withdrawal || 100.00);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -176,18 +176,18 @@ export const WalletWithdrawSection = ({ onWithdrawalSuccess }) => {
           {/* 10% Compulsory Promotion Contribution Deduction Breakdown */}
           <div className="p-4 rounded-lg border border-teal-200 dark:border-teal-900 bg-teal-50/50 dark:bg-teal-950/30 space-y-2">
             <div className="flex justify-between items-center text-xs">
-              <span className="text-slate-600 dark:text-gray-400">Requested Amount:</span>
+              <span className="text-slate-600 dark:text-gray-400">Withdrawable Amount:</span>
               <span className="font-bold text-slate-900 dark:text-white">৳{reqAmount.toFixed(2)}</span>
             </div>
             <div className="flex justify-between items-center text-xs">
               <span className="text-teal-800 dark:text-teal-300 flex items-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                Compulsory Promotion Contribution ({contributionPercent}%):
+                Promotion Contribution ({contributionPercent}%):
               </span>
               <span className="font-bold text-teal-800 dark:text-teal-300">- ৳{contributionAmount.toFixed(2)}</span>
             </div>
             <div className="pt-2 border-t border-teal-200 dark:border-teal-800 flex justify-between items-baseline text-sm">
-              <span className="font-bold text-slate-900 dark:text-white">Net Payout to Your Wallet:</span>
+              <span className="font-bold text-slate-900 dark:text-white">You Will Receive:</span>
               <span className="text-xl font-black text-emerald-700 dark:text-emerald-400 font-mono">
                 ৳{netPayout.toFixed(2)}
               </span>

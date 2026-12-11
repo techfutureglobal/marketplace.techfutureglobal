@@ -4,7 +4,7 @@
 // ==============================================================================
 
 import express from 'express';
-import { getAvailableJobs, claimJob, submitProof, postPromotionTask, getMyTasks } from '../controllers/freelancerController.js';
+import { getAvailableJobs, claimJob, submitProof, postPromotionTask, getMyTasks, getEarningsAndLeaderboard } from '../controllers/freelancerController.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { taskClaimLimiter } from '../middleware/rateLimiter.js';
 
@@ -17,5 +17,6 @@ router.post('/jobs/claim', authenticate, requireRole('freelancer', 'admin'), tas
 router.post('/jobs/submit-proof', authenticate, requireRole('freelancer', 'admin'), submitProof);
 router.post('/tasks/post-promo', authenticate, requireRole('freelancer', 'admin'), postPromotionTask);
 router.get('/my-tasks', authenticate, requireRole('freelancer', 'admin'), getMyTasks);
+router.get('/earnings-summary', authenticate, requireRole('freelancer', 'admin'), getEarningsAndLeaderboard);
 
 export default router;

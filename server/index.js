@@ -14,6 +14,7 @@ import walletRoutes from './routes/walletRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import supportRoutes from './routes/supportRoutes.js';
 import publicRoutes from './routes/publicRoutes.js';
+import storageRoutes from './routes/storageRoutes.js';
 import { globalLimiter } from './middleware/rateLimiter.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
@@ -52,6 +53,7 @@ app.use('/api/wallet', walletRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/support', supportRoutes);
 app.use('/api/public', publicRoutes);
+app.use('/api/storage', storageRoutes);
 
 // Public Error Masking Middleware (Catches and sanitizes all uncaught errors)
 app.use(errorHandler);

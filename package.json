@@ -13,6 +13,7 @@
     "start": "node server/index.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1184.0",
     "@supabase/supabase-js": "^2.49.1",
     "bcryptjs": "^3.0.2",
     "cors": "^2.8.5",
@@ -22,11 +23,13 @@
     "gsap": "^3.12.7",
     "jsonwebtoken": "^9.0.2",
     "lucide-react": "^0.475.0",
+    "multer": "^2.5.0",
     "pg": "^8.13.3",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.1",
     "resend": "^4.1.2",
+    "sharp": "^0.35.6",
     "uuid": "^11.1.0"
   },
   "devDependencies": {

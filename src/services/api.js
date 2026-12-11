@@ -120,6 +120,10 @@ export const api = {
     headers: getAuthHeaders()
   }).then(handleResponse),
 
+  getEarningsSummary: (period = 'all') => fetch(`${API_BASE}/freelancer/earnings-summary?period=${period}`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
   // Multi-Balance Wallet & Withdrawals
   getWalletSummary: () => fetch(`${API_BASE}/wallet/summary`, {
     headers: getAuthHeaders()
@@ -188,6 +192,53 @@ export const api = {
     body: JSON.stringify(payload)
   }).then(handleResponse),
 
+  getRankTiers: () => fetch(`${API_BASE}/admin/ranks`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  createRankTier: (payload) => fetch(`${API_BASE}/admin/ranks`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  updateRankTier: (level, payload) => fetch(`${API_BASE}/admin/ranks/${level}`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  updateUserRank: (userId, payload) => fetch(`${API_BASE}/admin/users/${userId}/rank`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  adjustUserBalance: (userId, payload) => fetch(`${API_BASE}/admin/users/${userId}/balance`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  getOrderAndTaskMonitoring: () => fetch(`${API_BASE}/admin/monitoring`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  moderateTask: (taskId, action) => fetch(`${API_BASE}/admin/tasks/${taskId}/moderate`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ action })
+  }).then(handleResponse),
+
+  getAdminLeaderboard: (period = 'all') => fetch(`${API_BASE}/admin/leaderboard?period=${period}`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  toggleLeaderboardExclusion: (userId) => fetch(`${API_BASE}/admin/leaderboard/${userId}/exclude`, {
+    method: 'PUT',
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
   getCmsSettings: () => fetch(`${API_BASE}/admin/settings`, {
     headers: getAuthHeaders()
   }).then(handleResponse),
@@ -207,6 +258,24 @@ export const api = {
   }).then(handleResponse),
 
   getExportUrl: (type) => `${API_BASE}/admin/export/${type}`,
+
+  // Storage Upload (Backblaze B2 + WebP Optimization)
+  uploadImage: async (file, folder = 'proofs') => {
+    const token = localStorage.getItem('microjob_token');
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('folder', folder);
+
+    const response = await fetch(`${API_BASE}/storage/upload`, {
+      method: 'POST',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: formData
+    });
+
+    return handleResponse(response);
+  },
 
   // Support
   getTickets: () => fetch(`${API_BASE}/support/tickets`, {

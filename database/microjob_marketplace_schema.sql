@@ -461,3 +461,9 @@ ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Public read platform rates" ON platform_rates FOR SELECT USING (is_active = TRUE);
 CREATE POLICY "Public read payment methods" ON payment_methods FOR SELECT USING (is_active = TRUE);
 CREATE POLICY "Public read active promotion tasks" ON promotion_tasks FOR SELECT USING (status = 'active');
+
+-- Service Role Full Access & Schema Grants
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
+GRANT SELECT ON platform_rates, payment_methods, promotion_tasks, website_settings TO anon, authenticated;

@@ -91,6 +91,16 @@ export const AvailableJobsSection = ({ jobs = [], isLoading = false, onClaimJob,
                     </p>
                   </div>
 
+                  {job.image_url && (
+                    <div className="rounded overflow-hidden border border-slate-200 dark:border-gray-800 bg-slate-50 dark:bg-gray-950">
+                      <img
+                        src={job.image_url}
+                        alt={job.title}
+                        className="w-full h-32 object-cover"
+                      />
+                    </div>
+                  )}
+
                   <div className="pt-2">
                     <a
                       href={job.target_link}

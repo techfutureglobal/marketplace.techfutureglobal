@@ -8,6 +8,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { memoryStore } from './authController.js';
 import { ordersStore } from './buyerController.js';
 import { walletStore } from './walletController.js';
+import { getFreelancerRankSummary, resolveFreelancerTier } from '../config/rankEngine.js';
+import { teachfutureSupabase } from '../config/db.js';
 
 // In-memory store for micro job tasks and proofs
 export const tasksStore = {
@@ -144,6 +146,21 @@ export const claimJob = async (req, res, next) => {
       });
     }
 
+    // Enforce Freelancer Rank Daily Earning Limit
+    const freelancerProfile = memoryStore.profiles[freelancerId] || {};
+    const rankSummary = getFreelancerRankSummary(freelancerId, freelancerProfile, walletStore.transactions || []);
+    if (rankSummary.remaining_today <= 0) {
+      return res.status(403).json({
+        success: false,
+        message: `Daily earning limit (৳${rankSummary.daily_earning_limit.toFixed(2)}) reached for ${rankSummary.rank_name}. Upgrade your rank or try again tomorrow.`
+      });
+    }
+
+    // Apply Rank Reward Rate multiplier
+    const effectiveReward = Number(
+      (Number(task.reward_per_task || 0) * (Number(rankSummary.reward_rate_percent || 100) / 100)).toFixed(2)
+    );
+
     // Atomically increment claimed quantity
     task.claimed_quantity += 1;
 
@@ -156,7 +173,7 @@ export const claimJob = async (req, res, next) => {
       task_id: task.id,
       task_title: task.title,
       platform: task.platform,
-      reward_per_task: task.reward_per_task,
+      reward_per_task: effectiveReward,
       target_link: task.target_link,
       freelancer_id: freelancerId,
       status: 'claimed',
@@ -366,5 +383,130 @@ export const getMyTasks = (req, res) => {
   return res.status(200).json({
     success: true,
     tasks: enriched
+  });
+};
+
+/**
+ * Get Freelancer Total Earnings Breakdown (6 Sources) & Top 50 Earners Leaderboard
+ * Query params: ?period=daily|weekly|monthly|all
+ */
+export const getEarningsAndLeaderboard = async (req, res) => {
+  const userId = req.user.id;
+  const period = String(req.query.period || 'all').toLowerCase();
+  const userTxs = (walletStore.transactions || []).filter(
+    t => t.user_id === userId && t.transaction_type === 'credit'
+  );
+
+  const sumByTypes = (types) =>
+    Number(
+      userTxs
+        .filter(t => types.includes(t.reference_type))
+        .reduce((acc, t) => acc + Number(t.amount || 0), 0)
+        .toFixed(2)
+    );
+
+  let microJobs = sumByTypes(['task_reward', 'micro_job']);
+  let dailyTasks = sumByTypes(['daily_task_reward', 'daily_task']);
+  let sponsorBonus = sumByTypes(['sponsor_bonus']);
+  let teamBonus = sumByTypes(['team_bonus']);
+  let rankIncentive = sumByTypes(['rank_incentive']);
+  let businessClub = sumByTypes(['business_club']);
+
+  // Also pull live TeachFuture bonus balances if linked by username
+  const currentUser = memoryStore.users.find(u => u.id === userId);
+  if (currentUser && currentUser.username) {
+    try {
+      const cleanUid = currentUser.username.replace(/^@/, '');
+      const { data: tfMoney } = await teachfutureSupabase
+        .from('user_money')
+        .select('sponsor_bal, team_b_bal, t_commision')
+        .or(`user_id.ilike.${cleanUid},user_id.ilike.@${cleanUid}`)
+        .maybeSingle();
+
+      if (tfMoney) {
+        sponsorBonus = Number((sponsorBonus + Number(tfMoney.sponsor_bal || 0)).toFixed(2));
+        teamBonus = Number((teamBonus + Number(tfMoney.team_b_bal || 0)).toFixed(2));
+      }
+    } catch (e) {
+      // Non-fatal if external money row is absent
+    }
+  }
+
+  const totalEarn = Number(
+    (microJobs + dailyTasks + sponsorBonus + teamBonus + rankIncentive + businessClub).toFixed(2)
+  );
+
+  // Leaderboard time window filter
+  const now = Date.now();
+  const startOfToday = new Date();
+  startOfToday.setUTCHours(0, 0, 0, 0);
+
+  let cutoffMs = 0;
+  if (period === 'daily') cutoffMs = startOfToday.getTime();
+  else if (period === 'weekly') cutoffMs = now - 7 * 86400000;
+  else if (period === 'monthly') cutoffMs = now - 30 * 86400000;
+
+  const earningRefTypes = [
+    'task_reward',
+    'micro_job',
+    'daily_task_reward',
+    'daily_task',
+    'sponsor_bonus',
+    'team_bonus',
+    'rank_incentive',
+    'business_club'
+  ];
+
+  const earningsMap = {};
+  for (const tx of walletStore.transactions || []) {
+    if (tx.transaction_type !== 'credit' || !earningRefTypes.includes(tx.reference_type)) {
+      continue;
+    }
+    const txTime = new Date(tx.created_at || 0).getTime();
+    if (cutoffMs > 0 && txTime < cutoffMs) continue;
+
+    earningsMap[tx.user_id] = Number(((earningsMap[tx.user_id] || 0) + Number(tx.amount || 0)).toFixed(2));
+  }
+
+  const leaderboard = memoryStore.users
+    .filter(u => u.role === 'freelancer' && !u.leaderboard_excluded)
+    .map(u => {
+      const prof = memoryStore.profiles[u.id] || {};
+      const tier = resolveFreelancerTier(prof);
+      const periodEarned =
+        period === 'all'
+          ? Math.max(earningsMap[u.id] || 0, Number(prof.total_earned || 0))
+          : (earningsMap[u.id] || 0);
+
+      return {
+        user_id: u.id,
+        username: u.username,
+        rank_name: tier.name,
+        completed_tasks_count: prof.completed_tasks_count || 0,
+        earned_amount: Number(periodEarned.toFixed(2)),
+        is_current_user: u.id === userId
+      };
+    })
+    .filter(item => item.earned_amount > 0)
+    .sort((a, b) => b.earned_amount - a.earned_amount)
+    .slice(0, 50)
+    .map((item, idx) => ({
+      position: idx + 1,
+      ...item
+    }));
+
+  return res.status(200).json({
+    success: true,
+    period,
+    breakdown: {
+      micro_jobs: microJobs,
+      daily_tasks: dailyTasks,
+      sponsor_bonus: sponsorBonus,
+      team_bonus: teamBonus,
+      rank_incentive: rankIncentive,
+      business_club: businessClub,
+      total_earn: totalEarn
+    },
+    leaderboard
   });
 };

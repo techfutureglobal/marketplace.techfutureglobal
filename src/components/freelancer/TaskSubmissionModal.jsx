@@ -7,13 +7,43 @@
 import React, { useState } from 'react';
 import { api } from '../../services/api.js';
 import { useNotification } from '../../context/NotificationContext.jsx';
-import { X, Send, Image, FileText, CheckCircle2 } from 'lucide-react';
+import { X, Send, Image, UploadCloud, CheckCircle2, Loader2 } from 'lucide-react';
 
 export const TaskSubmissionModal = ({ job, onClose, onSuccess }) => {
   const { showToast, showAlertModal } = useNotification();
   const [proofText, setProofText] = useState('');
   const [screenshotUrl, setScreenshotUrl] = useState('');
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadMeta, setUploadMeta] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleFileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      showToast('Please select a valid image file (PNG, JPG, WebP, etc.).', 'warning');
+      return;
+    }
+
+    setIsUploading(true);
+    try {
+      const res = await api.uploadImage(file, 'proofs');
+      if (res.success && res.url) {
+        setScreenshotUrl(res.url);
+        setUploadMeta({
+          fileName: res.fileName,
+          webpSize: res.webpSize,
+          originalSize: res.originalSize
+        });
+        showToast('Screenshot optimized to .webp and uploaded to B2!', 'success');
+      }
+    } catch (err) {
+      showToast(err.message || 'Image upload failed.', 'danger');
+    } finally {
+      setIsUploading(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -101,20 +131,77 @@ export const TaskSubmissionModal = ({ job, onClose, onSuccess }) => {
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-gray-300 uppercase tracking-wider mb-1">
-              Screenshot URL / Image Link (Imgur / Drive / Lightshot)
+          <div className="space-y-2.5">
+            <label className="block text-xs font-bold text-slate-700 dark:text-gray-300 uppercase tracking-wider">
+              Upload Proof Screenshot (Auto-optimized to .webp)
             </label>
-            <input
-              type="url"
-              value={screenshotUrl}
-              onChange={(e) => setScreenshotUrl(e.target.value)}
-              placeholder="https://prnt.sc/... or https://i.imgur.com/..."
-              className="w-full px-3 py-2 rounded bg-slate-50 dark:bg-gray-950 border border-slate-300 dark:border-gray-700 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-teal-600"
-            />
-            <p className="mt-1 text-[11px] text-slate-400">
-              You can upload your screenshot to prnt.sc, imgur.com or your cloud storage and paste the direct link here.
-            </p>
+
+            <label className="flex flex-col items-center justify-center w-full p-4 rounded-lg border-2 border-dashed border-slate-300 dark:border-gray-700 bg-slate-50 dark:bg-gray-950 hover:border-teal-600 dark:hover:border-teal-500 transition-colors cursor-pointer">
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleFileUpload}
+                disabled={isUploading}
+                className="hidden"
+              />
+              {isUploading ? (
+                <div className="flex items-center gap-2 text-xs font-semibold text-teal-700 dark:text-teal-400">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Optimizing to .webp &amp; uploading to B2...</span>
+                </div>
+              ) : uploadMeta ? (
+                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    Uploaded as .webp ({Math.max(1, Math.round(uploadMeta.webpSize / 1024))} KB)
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-1 text-center">
+                  <UploadCloud className="w-6 h-6 text-teal-700 dark:text-teal-400" />
+                  <span className="text-xs font-semibold text-slate-700 dark:text-gray-300">
+                    Click to upload screenshot image
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    PNG, JPG, JPEG, WebP (Max 10MB, stored as optimized .webp)
+                  </span>
+                </div>
+              )}
+            </label>
+
+            {screenshotUrl && (
+              <div className="rounded border border-slate-200 dark:border-gray-800 p-2 bg-slate-50 dark:bg-gray-950 flex items-center gap-3">
+                <img
+                  src={screenshotUrl}
+                  alt="Proof preview"
+                  className="w-12 h-12 rounded object-cover border border-slate-200 dark:border-gray-700 flex-shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-bold text-slate-800 dark:text-gray-200 truncate">
+                    {uploadMeta ? uploadMeta.fileName : 'Linked Screenshot'}
+                  </p>
+                  <p className="text-[10px] text-slate-500 dark:text-gray-400 truncate">
+                    {screenshotUrl}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-gray-400 uppercase tracking-wider mb-1">
+                Or Paste Screenshot URL
+              </label>
+              <input
+                type="url"
+                value={screenshotUrl}
+                onChange={(e) => {
+                  setScreenshotUrl(e.target.value);
+                  setUploadMeta(null);
+                }}
+                placeholder="https://prnt.sc/... or uploaded B2 .webp link"
+                className="w-full px-3 py-2 rounded bg-slate-50 dark:bg-gray-950 border border-slate-300 dark:border-gray-700 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-teal-600"
+              />
+            </div>
           </div>
 
           <div className="pt-2 flex justify-end gap-3">

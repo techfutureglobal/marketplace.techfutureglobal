@@ -18,7 +18,16 @@ import {
   updatePaymentMethod, 
   getCmsSettings, 
   updateCmsSettings, 
-  getAuditLogs 
+  getAuditLogs,
+  getRankTiers,
+  updateRankTier,
+  createRankTier,
+  updateUserRank,
+  adjustUserBalance,
+  getOrderAndTaskMonitoring,
+  moderateTask,
+  getAdminLeaderboard,
+  toggleLeaderboardExclusion
 } from '../controllers/adminController.js';
 import { getReconciliationReport, exportReportCsv } from '../controllers/reconciliationController.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
@@ -43,6 +52,18 @@ router.put('/withdrawals/:withdrawalId/process', processWithdrawal);
 
 router.put('/rates/:rateId', updateRate);
 router.put('/payment-methods/:code', updatePaymentMethod);
+
+router.get('/ranks', getRankTiers);
+router.post('/ranks', createRankTier);
+router.put('/ranks/:level', updateRankTier);
+router.put('/users/:userId/rank', updateUserRank);
+router.put('/users/:userId/balance', adjustUserBalance);
+
+router.get('/monitoring', getOrderAndTaskMonitoring);
+router.put('/tasks/:taskId/moderate', moderateTask);
+
+router.get('/leaderboard', getAdminLeaderboard);
+router.put('/leaderboard/:userId/exclude', toggleLeaderboardExclusion);
 
 router.get('/settings', getCmsSettings);
 router.put('/settings', updateCmsSettings);

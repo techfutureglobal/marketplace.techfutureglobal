@@ -17,6 +17,7 @@ import { TaskSubmissionModal } from '../components/freelancer/TaskSubmissionModa
 import { MyTasksSection } from '../components/freelancer/MyTasksSection.jsx';
 import { PostPromoTaskSection } from '../components/freelancer/PostPromoTaskSection.jsx';
 import { WalletWithdrawSection } from '../components/freelancer/WalletWithdrawSection.jsx';
+import { TotalEarnLeaderboardSection } from '../components/freelancer/TotalEarnLeaderboardSection.jsx';
 
 export const FreelancerDashboardPage = () => {
   const { user, wallet, profile, isAuthenticated, isFreelancer, isAdmin, refreshProfile, isLoading: authLoading } = useAuth();
@@ -130,6 +131,17 @@ export const FreelancerDashboardPage = () => {
           >
             Post Campaign (Using ৳100 Bonus)
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('earnings')}
+            className={`pb-3 border-b-2 whitespace-nowrap transition-colors ${
+              activeTab === 'earnings'
+                ? 'border-teal-700 text-teal-700 dark:text-teal-400 font-bold'
+                : 'border-transparent text-slate-600 dark:text-gray-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Total Earn &amp; Top 50
+          </button>
         </div>
 
         {/* Section 2: Available Jobs Marketplace */}
@@ -168,6 +180,9 @@ export const FreelancerDashboardPage = () => {
             }}
           />
         )}
+
+        {/* Section 6: Total Earn Breakdown & Top 50 Earners Leaderboard */}
+        {activeTab === 'earnings' && <TotalEarnLeaderboardSection />}
 
         {/* Proof Submission Dialog Modal */}
         {submittingJob && (
