@@ -215,27 +215,32 @@ export const api = {
   }).then(handleResponse),
 
   adjustUserBalance: (userId, payload) => fetch(`${API_BASE}/admin/users/${userId}/balance`, {
-    method: 'PUT',
+    method: 'POST',
     headers: getAuthHeaders(),
     body: JSON.stringify(payload)
   }).then(handleResponse),
 
-  getOrderAndTaskMonitoring: () => fetch(`${API_BASE}/admin/monitoring`, {
+  getAdminMonitoring: () => fetch(`${API_BASE}/admin/monitoring`, {
     headers: getAuthHeaders()
   }).then(handleResponse),
 
-  moderateTask: (taskId, action) => fetch(`${API_BASE}/admin/tasks/${taskId}/moderate`, {
+  moderateAdminTask: (taskId, payload) => fetch(`${API_BASE}/admin/tasks/${taskId}/moderate`, {
     method: 'PUT',
     headers: getAuthHeaders(),
-    body: JSON.stringify({ action })
+    body: JSON.stringify(payload)
   }).then(handleResponse),
 
   getAdminLeaderboard: (period = 'all') => fetch(`${API_BASE}/admin/leaderboard?period=${period}`, {
     headers: getAuthHeaders()
   }).then(handleResponse),
 
-  toggleLeaderboardExclusion: (userId) => fetch(`${API_BASE}/admin/leaderboard/${userId}/exclude`, {
+  toggleLeaderboardExclusion: (userId, excluded) => fetch(`${API_BASE}/admin/leaderboard/${userId}/exclude`, {
     method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ excluded })
+  }).then(handleResponse),
+
+  getFinancialAudit: () => fetch(`${API_BASE}/admin/financial-audit`, {
     headers: getAuthHeaders()
   }).then(handleResponse),
 

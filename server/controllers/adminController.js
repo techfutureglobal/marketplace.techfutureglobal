@@ -781,82 +781,96 @@ export const updateUserRank = (req, res) => {
 };
 
 /**
- * Adjust User Wallet Balance (Credit or Debit Promotion / Withdrawable / Available)
+ * Adjust User Wallet Balance (Credit or Debit Promotion / Withdrawable / Available / Pending)
  */
 export const adjustUserBalance = (req, res) => {
   const { userId } = req.params;
-  const { balance_type = 'withdrawable', action = 'credit', amount, reason } = req.body;
+  const { balance_type, operation, amount, reference_type, reason } = req.body;
+
+  const numAmount = Number(parseFloat(amount).toFixed(2));
+  if (isNaN(numAmount) || numAmount <= 0) {
+    return res.status(400).json({ success: false, message: 'Amount must be a positive number.' });
+  }
+
+  const validBalances = ['promotion_balance', 'withdrawable_balance', 'available_balance', 'pending_balance'];
+  if (!validBalances.includes(balance_type)) {
+    return res.status(400).json({ success: false, message: 'Invalid balance type.' });
+  }
 
   const user = memoryStore.users.find(u => u.id === userId);
   if (!user) {
     return res.status(404).json({ success: false, message: 'User not found.' });
   }
 
-  const numAmount = Number(parseFloat(amount || '0').toFixed(2));
-  if (isNaN(numAmount) || numAmount <= 0) {
-    return res.status(400).json({ success: false, message: 'Amount must be greater than zero.' });
-  }
-
   if (!memoryStore.wallets[userId]) {
     memoryStore.wallets[userId] = {
       id: uuidv4(),
       user_id: userId,
-      promotion_balance: 0,
-      pending_balance: 0,
-      available_balance: 0,
-      withdrawable_balance: 0,
+      promotion_balance: 0.00,
+      pending_balance: 0.00,
+      available_balance: 0.00,
+      withdrawable_balance: 0.00,
       currency: 'BDT'
     };
   }
 
   const wallet = memoryStore.wallets[userId];
-  const field =
-    balance_type === 'promotion'
-      ? 'promotion_balance'
-      : balance_type === 'available'
-      ? 'available_balance'
-      : 'withdrawable_balance';
+  const before = Number(wallet[balance_type] || 0);
+  const isCredit = operation !== 'debit';
 
-  const before = Number(wallet[field] || 0);
-  const delta = action === 'debit' ? -numAmount : numAmount;
-  const after = Math.max(0, Number((before + delta).toFixed(2)));
-  wallet[field] = after;
-
-  if (field === 'withdrawable_balance' && action === 'credit') {
-    wallet.available_balance = Number(((wallet.available_balance || 0) + numAmount).toFixed(2));
+  if (!isCredit && before < numAmount) {
+    return res.status(400).json({
+      success: false,
+      message: `Insufficient ${balance_type.replace('_', ' ')} (Current: ৳${before.toFixed(2)}).`
+    });
   }
 
-  walletStore.transactions.unshift({
+  const after = isCredit
+    ? Number((before + numAmount).toFixed(2))
+    : Number((before - numAmount).toFixed(2));
+
+  wallet[balance_type] = after;
+  if (balance_type === 'withdrawable_balance' && wallet.available_balance !== undefined) {
+    wallet.available_balance = isCredit
+      ? Number((Number(wallet.available_balance || 0) + numAmount).toFixed(2))
+      : Math.max(0, Number((Number(wallet.available_balance || 0) - numAmount).toFixed(2)));
+  }
+
+  const txType = isCredit ? 'credit' : 'debit';
+  const refType = reference_type || 'admin_adjustment';
+  const tx = {
     id: uuidv4(),
-    wallet_id: wallet.id,
+    wallet_id: wallet.id || uuidv4(),
     user_id: userId,
-    transaction_type: action === 'debit' ? 'debit' : 'credit',
-    balance_type,
+    transaction_type: txType,
+    balance_type: balance_type.replace('_balance', ''),
     amount: numAmount,
-    fee: 0,
+    fee: 0.00,
     balance_before: before,
     balance_after: after,
-    reference_type: req.body.reference_type || 'admin_adjustment',
-    reference_id: `ADM-${Date.now()}`,
-    idempotency_key: `ADM-BAL-${userId}-${Date.now()}`,
-    description: reason || `Admin ${action} of ৳${numAmount.toFixed(2)} (${balance_type})`,
+    reference_type: refType,
+    reference_id: 'ADMIN-ADJ',
+    idempotency_key: `ADJ-${userId}-${Date.now()}`,
+    description: reason || `Admin ${txType} of ৳${numAmount.toFixed(2)} to ${balance_type.replace('_', ' ')}`,
     created_at: new Date().toISOString()
-  });
+  };
+
+  walletStore.transactions.unshift(tx);
 
   adminStore.auditLogs.unshift({
     id: uuidv4(),
     table_name: 'wallets',
     record_id: userId,
-    action: `BALANCE_${action.toUpperCase()}`,
+    action: isCredit ? 'BALANCE_CREDIT' : 'BALANCE_DEBIT',
     admin_username: req.user.username,
-    details: `${action.toUpperCase()} ৳${numAmount.toFixed(2)} (${balance_type}) for ${user.username}. Reason: ${reason || 'Admin balance management'}`,
+    details: `${isCredit ? 'Credited' : 'Debited'} ৳${numAmount.toFixed(2)} (${balance_type}) for ${user.username}. Reason: ${tx.description}`,
     ip_address: req.ip || '127.0.0.1',
     created_at: new Date().toISOString()
   });
 
   return res.status(200).json({
     success: true,
-    message: `Updated ${user.username}'s ${balance_type} balance to ৳${after.toFixed(2)}.`,
+    message: `Balance updated (${isCredit ? '+' : '-'}৳${numAmount.toFixed(2)}) for ${user.username}.`,
     wallet
   });
 };
@@ -864,22 +878,20 @@ export const adjustUserBalance = (req, res) => {
 /**
  * Get All Buyer Orders & Marketplace Tasks for Monitoring & Moderation
  */
-export const getOrderAndTaskMonitoring = (req, res) => {
-  const enrichedOrders = (ordersStore.orders || []).map(o => {
+export const getOrdersAndTasks = (req, res) => {
+  const enrichedOrders = ordersStore.orders.map(o => {
     const buyer = memoryStore.users.find(u => u.id === o.buyer_id);
-    const payment = (ordersStore.payments || []).find(p => p.order_id === o.id);
     return {
       ...o,
-      buyer_username: buyer?.username || 'Unknown',
-      payment_status: payment?.status || 'unpaid'
+      buyer_username: buyer ? buyer.username : 'Unknown'
     };
   });
 
-  const enrichedTasks = (tasksStore.tasks || []).map(t => {
+  const enrichedTasks = tasksStore.tasks.map(t => {
     const creator = memoryStore.users.find(u => u.id === t.creator_id);
     return {
       ...t,
-      creator_username: creator?.username || 'System'
+      creator_username: creator ? creator.username : 'System'
     };
   });
 
@@ -891,60 +903,47 @@ export const getOrderAndTaskMonitoring = (req, res) => {
 };
 
 /**
- * Moderate Marketplace Task (Approve, Pause, Activate, Complete, or Delete)
+ * Moderate Marketplace Task (Approve Pending Promo Task, Pause, Resume, or Cancel)
  */
-export const moderateTask = async (req, res) => {
+export const moderateTask = (req, res) => {
   const { taskId } = req.params;
-  const { action } = req.body; // 'active' | 'paused' | 'completed' | 'delete'
+  const { action } = req.body; // 'approve' | 'pause' | 'cancel'
 
-  const idx = tasksStore.tasks.findIndex(t => t.id === taskId);
-  if (idx === -1) {
+  const task = tasksStore.tasks.find(t => t.id === taskId);
+  if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
 
-  const task = tasksStore.tasks[idx];
-
-  if (action === 'delete') {
-    if (task.image_url) {
-      await deleteFromB2(task.image_url);
-    }
-    tasksStore.tasks.splice(idx, 1);
-
-    adminStore.auditLogs.unshift({
-      id: uuidv4(),
-      table_name: 'promotion_tasks',
-      record_id: taskId,
-      action: 'TASK_DELETE',
-      admin_username: req.user.username,
-      details: `Deleted task "${task.title}" (${task.task_code}).`,
-      ip_address: req.ip || '127.0.0.1',
-      created_at: new Date().toISOString()
-    });
-
-    return res.status(200).json({ success: true, message: 'Task removed successfully.' });
+  let newStatus = task.status;
+  if (action === 'approve' || action === 'resume') newStatus = 'active';
+  else if (action === 'pause') newStatus = 'paused';
+  else if (action === 'cancel') newStatus = 'cancelled';
+  else {
+    return res.status(400).json({ success: false, message: 'Invalid moderation action.' });
   }
 
-  if (['active', 'paused', 'completed'].includes(action)) {
-    task.status = action;
-    adminStore.auditLogs.unshift({
-      id: uuidv4(),
-      table_name: 'promotion_tasks',
-      record_id: taskId,
-      action: `TASK_${action.toUpperCase()}`,
-      admin_username: req.user.username,
-      details: `Changed task "${task.title}" status to ${action}.`,
-      ip_address: req.ip || '127.0.0.1',
-      created_at: new Date().toISOString()
-    });
+  task.status = newStatus;
 
-    return res.status(200).json({ success: true, message: `Task marked as ${action}.`, task });
-  }
+  adminStore.auditLogs.unshift({
+    id: uuidv4(),
+    table_name: 'promotion_tasks',
+    record_id: taskId,
+    action: `TASK_${action.toUpperCase()}`,
+    admin_username: req.user.username,
+    details: `Moderated task #${task.task_code} (${task.title}) -> ${newStatus}.`,
+    ip_address: req.ip || '127.0.0.1',
+    created_at: new Date().toISOString()
+  });
 
-  return res.status(400).json({ success: false, message: 'Invalid moderation action.' });
+  return res.status(200).json({
+    success: true,
+    message: `Task #${task.task_code} status updated to ${newStatus}.`,
+    task
+  });
 };
 
 /**
- * Admin Top 50 Leaderboard Management
+ * Get Top 50 Leaderboard Management Data & Toggle User Exclusion
  */
 export const getAdminLeaderboard = (req, res) => {
   const period = String(req.query.period || 'all').toLowerCase();
@@ -970,22 +969,21 @@ export const getAdminLeaderboard = (req, res) => {
 
   const earningsMap = {};
   for (const tx of walletStore.transactions || []) {
-    if (tx.transaction_type !== 'credit' || !earningRefTypes.includes(tx.reference_type)) {
-      continue;
-    }
+    if (tx.transaction_type !== 'credit' || !earningRefTypes.includes(tx.reference_type)) continue;
     const txTime = new Date(tx.created_at || 0).getTime();
     if (cutoffMs > 0 && txTime < cutoffMs) continue;
     earningsMap[tx.user_id] = Number(((earningsMap[tx.user_id] || 0) + Number(tx.amount || 0)).toFixed(2));
   }
 
-  const rows = memoryStore.users
+  const list = memoryStore.users
     .filter(u => u.role === 'freelancer')
     .map(u => {
       const prof = memoryStore.profiles[u.id] || {};
       const tier = resolveFreelancerTier(prof);
-      const earned = period === 'all'
-        ? Math.max(earningsMap[u.id] || 0, Number(prof.total_earned || 0))
-        : (earningsMap[u.id] || 0);
+      const earned =
+        period === 'all'
+          ? Math.max(earningsMap[u.id] || 0, Number(prof.total_earned || 0))
+          : (earningsMap[u.id] || 0);
 
       return {
         user_id: u.id,
@@ -994,42 +992,67 @@ export const getAdminLeaderboard = (req, res) => {
         rank_name: tier.name,
         completed_tasks_count: prof.completed_tasks_count || 0,
         earned_amount: Number(earned.toFixed(2)),
-        leaderboard_excluded: Boolean(u.leaderboard_excluded)
+        leaderboard_excluded: Boolean(prof.leaderboard_excluded)
       };
     })
+    .filter(item => item.earned_amount > 0)
     .sort((a, b) => b.earned_amount - a.earned_amount)
     .slice(0, 50)
-    .map((item, idx) => ({ position: idx + 1, ...item }));
+    .map((item, idx) => ({
+      position: idx + 1,
+      ...item
+    }));
 
-  return res.status(200).json({ success: true, period, leaderboard: rows });
+  return res.status(200).json({
+    success: true,
+    period,
+    leaderboard: list
+  });
 };
 
-/**
- * Toggle Freelancer Exclusion from Public Top 50 Leaderboard
- */
 export const toggleLeaderboardExclusion = (req, res) => {
   const { userId } = req.params;
+  const { excluded } = req.body;
+
   const user = memoryStore.users.find(u => u.id === userId);
   if (!user) {
     return res.status(404).json({ success: false, message: 'User not found.' });
   }
 
-  user.leaderboard_excluded = !Boolean(user.leaderboard_excluded);
+  if (!memoryStore.profiles[userId]) {
+    memoryStore.profiles[userId] = {};
+  }
+  memoryStore.profiles[userId].leaderboard_excluded = Boolean(excluded);
 
-  adminStore.auditLogs.unshift({
-    id: uuidv4(),
-    table_name: 'users',
-    record_id: userId,
-    action: user.leaderboard_excluded ? 'LEADERBOARD_EXCLUDE' : 'LEADERBOARD_INCLUDE',
-    admin_username: req.user.username,
-    details: `${user.leaderboard_excluded ? 'Excluded' : 'Reinstated'} ${user.username} on Top 50 Leaderboard.`,
-    ip_address: req.ip || '127.0.0.1',
-    created_at: new Date().toISOString()
+  return res.status(200).json({
+    success: true,
+    message: `${user.username} ${excluded ? 'excluded from' : 'reinstated on'} Top 50 Leaderboard.`
+  });
+};
+
+/**
+ * Get Payment & Wallet Transaction Audit Trail
+ */
+export const getFinancialAuditTrail = (req, res) => {
+  const transactions = (walletStore.transactions || []).map(tx => {
+    const u = memoryStore.users.find(usr => usr.id === tx.user_id);
+    return {
+      ...tx,
+      username: u ? u.username : 'Unknown'
+    };
+  });
+
+  const payments = (ordersStore.payments || []).map(p => {
+    const u = memoryStore.users.find(usr => usr.id === p.buyer_id);
+    return {
+      ...p,
+      buyer_username: u ? u.username : 'Unknown'
+    };
   });
 
   return res.status(200).json({
     success: true,
-    message: `${user.username} ${user.leaderboard_excluded ? 'excluded from' : 'reinstated to'} Top 50 Leaderboard.`,
-    leaderboard_excluded: user.leaderboard_excluded
+    transactions,
+    payments
   });
 };

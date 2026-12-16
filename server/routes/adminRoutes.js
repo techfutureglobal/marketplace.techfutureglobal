@@ -24,10 +24,11 @@ import {
   createRankTier,
   updateUserRank,
   adjustUserBalance,
-  getOrderAndTaskMonitoring,
+  getOrdersAndTasks,
   moderateTask,
   getAdminLeaderboard,
-  toggleLeaderboardExclusion
+  toggleLeaderboardExclusion,
+  getFinancialAuditTrail
 } from '../controllers/adminController.js';
 import { getReconciliationReport, exportReportCsv } from '../controllers/reconciliationController.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
@@ -57,14 +58,15 @@ router.get('/ranks', getRankTiers);
 router.post('/ranks', createRankTier);
 router.put('/ranks/:level', updateRankTier);
 router.put('/users/:userId/rank', updateUserRank);
-router.put('/users/:userId/balance', adjustUserBalance);
+router.post('/users/:userId/balance', adjustUserBalance);
 
-router.get('/monitoring', getOrderAndTaskMonitoring);
+router.get('/monitoring', getOrdersAndTasks);
 router.put('/tasks/:taskId/moderate', moderateTask);
 
 router.get('/leaderboard', getAdminLeaderboard);
 router.put('/leaderboard/:userId/exclude', toggleLeaderboardExclusion);
 
+router.get('/financial-audit', getFinancialAuditTrail);
 router.get('/settings', getCmsSettings);
 router.put('/settings', updateCmsSettings);
 

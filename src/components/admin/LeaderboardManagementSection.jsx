@@ -1,7 +1,7 @@
 // ==============================================================================
-// Admin Component: Top 50 Earners Leaderboard Management (100% English UI)
+// Admin Component: Top 50 Leaderboard Management
 // Micro Job Marketplace Platform (marketplace.techfutureglobal.com)
-// Solid colors, zero gradients, vector icons only.
+// 100% English UI. Solid colors, zero gradients, vector icons only.
 // ==============================================================================
 
 import React, { useState, useEffect } from 'react';
@@ -33,9 +33,9 @@ export const LeaderboardManagementSection = () => {
     fetchLeaderboard(period);
   }, [period]);
 
-  const handleToggleExclude = async (userId) => {
+  const handleToggleExclude = async (userId, currentExcluded) => {
     try {
-      const res = await api.toggleLeaderboardExclusion(userId);
+      const res = await api.toggleLeaderboardExclusion(userId, !currentExcluded);
       if (res.success) {
         showToast(res.message, 'success');
         fetchLeaderboard(period);
@@ -48,14 +48,16 @@ export const LeaderboardManagementSection = () => {
   return (
     <div className="bg-white dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-lg shadow-sm overflow-hidden">
       <div className="p-4 sm:p-6 border-b border-slate-200 dark:border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Trophy className="w-5 h-5 text-amber-600 dark:text-amber-400" />
-            Top 50 Earners Leaderboard Management
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-gray-400 mt-0.5">
-            Monitor top performers across Daily, Weekly, Monthly, and All-time windows and control visibility
-          </p>
+        <div className="flex items-center gap-2.5">
+          <Trophy className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+          <div>
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+              Top 50 Earners Leaderboard Management
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-gray-400 mt-0.5">
+              Audit Daily, Weekly, Monthly, and All-time top earners and moderate public leaderboard visibility
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-1.5 text-xs font-bold">
@@ -87,7 +89,10 @@ export const LeaderboardManagementSection = () => {
         </div>
       ) : rows.length === 0 ? (
         <div className="p-8">
-          <EmptyState title="No freelancer earnings recorded" description="Earners will appear here as tasks and bonuses are credited." />
+          <EmptyState
+            title="No leaderboard entries yet"
+            description="Freelancer earnings will populate the Top 50 Leaderboard automatically."
+          />
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -106,19 +111,15 @@ export const LeaderboardManagementSection = () => {
             <tbody className="divide-y divide-slate-100 dark:divide-gray-800">
               {rows.map(r => (
                 <tr key={r.user_id} className="hover:bg-slate-50 dark:hover:bg-gray-800/40">
-                  <td className="p-4 font-black">#{r.position}</td>
+                  <td className="p-4 font-black text-slate-900 dark:text-white">#{r.position}</td>
                   <td className="p-4">
                     <div className="font-bold text-slate-900 dark:text-white">{r.username}</div>
                     <div className="text-[11px] text-slate-400">{r.email}</div>
                   </td>
-                  <td className="p-4">
-                    <span className="px-2.5 py-1 text-xs font-bold rounded bg-slate-100 dark:bg-gray-800">
-                      {r.rank_name}
-                    </span>
-                  </td>
-                  <td className="p-4 font-semibold">{r.completed_tasks_count}</td>
+                  <td className="p-4 text-xs font-bold">{r.rank_name}</td>
+                  <td className="p-4 text-xs font-semibold">{r.completed_tasks_count}</td>
                   <td className="p-4 font-black text-emerald-700 dark:text-emerald-400">
-                    ৳{Number(r.earned_amount || 0).toFixed(2)}
+                    ৳{Number(r.earned_amount).toFixed(2)}
                   </td>
                   <td className="p-4">
                     <span className={`px-2 py-0.5 text-xs font-bold rounded uppercase ${
@@ -132,8 +133,12 @@ export const LeaderboardManagementSection = () => {
                   <td className="p-4 text-right">
                     <button
                       type="button"
-                      onClick={() => handleToggleExclude(r.user_id)}
-                      className="inline-flex items-center gap-1 px-3 py-1 text-xs font-bold rounded bg-slate-100 hover:bg-slate-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-slate-800 dark:text-gray-200"
+                      onClick={() => handleToggleExclude(r.user_id, r.leaderboard_excluded)}
+                      className={`inline-flex items-center gap-1 px-3 py-1 text-xs font-bold rounded ${
+                        r.leaderboard_excluded
+                          ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                          : 'bg-slate-200 hover:bg-slate-300 dark:bg-gray-800 dark:hover:bg-gray-700 text-slate-800 dark:text-gray-200'
+                      }`}
                     >
                       {r.leaderboard_excluded ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                       <span>{r.leaderboard_excluded ? 'Reinstate' : 'Exclude'}</span>

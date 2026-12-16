@@ -112,7 +112,7 @@ export const AdminDashboardPage = () => {
         {/* Section 3: Buyer Payment Audit & Auto-publishing */}
         {activeTab === 'payments' && <OrderVerificationSection />}
 
-        {/* Section 3.5: Order & Task Monitoring / Moderation */}
+        {/* Section 3.5: Order & Task Monitoring + Moderation */}
         {activeTab === 'monitoring' && <OrderTaskMonitoringSection />}
 
         {/* Section 4: Freelancer Task Proof Approvals */}
@@ -127,7 +127,7 @@ export const AdminDashboardPage = () => {
         {/* Section 6.5: Freelancer Ranks & Daily Earning Caps */}
         {activeTab === 'ranks' && <RankManagementSection />}
 
-        {/* Section 6.75: Top 50 Leaderboard Management */}
+        {/* Section 6.8: Top 50 Leaderboard Management */}
         {activeTab === 'leaderboard' && <LeaderboardManagementSection />}
 
         {/* Section 7: Mobile Banking Gateways Settings */}

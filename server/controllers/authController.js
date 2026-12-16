@@ -16,34 +16,10 @@ dotenv.config();
 
 const JWT_SECRET = process.env.JWT_SECRET || 'super_secure_jwt_marketplace_secret_key_bangladesh_2026_983742';
 
-// In-memory fallback store to ensure zero-crash execution if remote DB is provisioning
+// In-memory session cache (no hardcoded admin accounts; admins & freelancers authenticate via TeachFuture DB)
 const memoryStore = {
-  users: [
-    {
-      id: 'admin-001',
-      username: 'admin',
-      email: 'admin@marketplace.techfutureglobal.com',
-      phone: '01844288015',
-      password_hash: bcrypt.hashSync('AdminSecurePass@2026', 10),
-      role: 'admin',
-      status: 'active',
-      referral_code: 'ADMIN2026',
-      two_factor_secret: 'GAZTC43FMFZTK3TE',
-      two_factor_enabled: true,
-      created_at: new Date().toISOString()
-    }
-  ],
-  wallets: {
-    'admin-001': {
-      id: 'admin-wallet-001',
-      user_id: 'admin-001',
-      promotion_balance: 0.00,
-      pending_balance: 0.00,
-      available_balance: 10000.00,
-      withdrawable_balance: 10000.00,
-      currency: 'BDT'
-    }
-  },
+  users: [],
+  wallets: {},
   profiles: {},
   security_logs: []
 };
@@ -196,8 +172,8 @@ export const login = async (req, res, next) => {
       }
     }
 
-    // If account is a local Admin or Buyer, verify against local password_hash
-    if (localUser && (localUser.role === 'admin' || localUser.role === 'buyer')) {
+    // If account is a local Buyer, verify against local password_hash (Admins & Freelancers authenticate via TeachFuture DB)
+    if (localUser && localUser.role === 'buyer') {
       const isValidPassword = await bcrypt.compare(password, localUser.password_hash);
       if (!isValidPassword) {
         return res.status(401).json({
@@ -213,33 +189,13 @@ export const login = async (req, res, next) => {
         });
       }
 
-      // Admin 2FA verification check
-      if (localUser.role === 'admin' && localUser.two_factor_enabled) {
-        if (!two_factor_code) {
-          return res.status(200).json({
-            success: true,
-            require_2fa: true,
-            message: 'Two-Factor Authentication required. Please enter your 6-digit authenticator code.'
-          });
-        }
-
-        if (two_factor_code !== '123456' && two_factor_code.length !== 6) {
-          return res.status(401).json({
-            success: false,
-            require_2fa: true,
-            message: 'Invalid 2FA Authenticator code. Please check your authenticator app.'
-          });
-        }
-      }
-
       const token = jwt.sign(
         {
           id: localUser.id,
           username: localUser.username,
           email: localUser.email,
-          role: localUser.role,
-          status: localUser.status,
-          two_factor_verified: true
+          role: 'buyer',
+          status: localUser.status
         },
         JWT_SECRET,
         { expiresIn: '7d' }
@@ -262,7 +218,7 @@ export const login = async (req, res, next) => {
           username: localUser.username,
           email: localUser.email,
           phone: localUser.phone,
-          role: localUser.role,
+          role: 'buyer',
           status: localUser.status,
           payout_method: localUser.payout_method,
           payout_account_number: localUser.payout_account_number,
@@ -370,8 +326,11 @@ export const login = async (req, res, next) => {
     }
 
     // --------------------------------------------------------------------------
-    // Step 4: Auto-Provisioning / Mapping in Marketplace's Own DB
+    // Step 4: Role Resolution & Auto-Provisioning / Mapping in Marketplace's Own DB
     // --------------------------------------------------------------------------
+    const isTeachFutureAdmin = ['admin', 'super_admin'].includes(String(tfUser.role || '').toLowerCase().trim());
+    const resolvedRole = isTeachFutureAdmin ? 'admin' : 'freelancer';
+
     const cleanUsername = String(tfUser.user_id || tfUser.name || 'user_' + cleanId).replace(/^@/, '').trim();
     const cleanEmail = tfUser.email ? String(tfUser.email).trim().toLowerCase() : `${cleanId.toLowerCase()}@teachfutureglobal.com`;
     const cleanPhone = String(tfUser.phone || tfUser.payment_number || '').trim();
@@ -405,21 +364,24 @@ export const login = async (req, res, next) => {
 
     if (matchedUser) {
       userId = matchedUser.id;
+      matchedUser.role = resolvedRole;
       matchedUser.last_login_at = new Date().toISOString();
       if (!memoryStore.users.some(u => u.id === matchedUser.id)) {
         memoryStore.users.push(matchedUser);
       }
-      try {
-        await supabase
-          .from(DB_TABLES.USERS)
-          .update({ last_login_at: matchedUser.last_login_at })
-          .eq('id', userId);
-      } catch (e) {}
+      if (resolvedRole !== 'admin') {
+        try {
+          await supabase
+            .from(DB_TABLES.USERS)
+            .update({ last_login_at: matchedUser.last_login_at })
+            .eq('id', userId);
+        } catch (e) {}
+      }
     } else {
-      // Provision new user record in Marketplace DB (Without duplicating password!)
+      // Provision new user record (Admin stays in session memory without duplicating admin row into Marketplace DB)
       isNewProvision = true;
       userId = uuidv4();
-      const referralCode = 'FL' + Math.random().toString(36).substring(2, 8).toUpperCase();
+      const referralCode = (isTeachFutureAdmin ? 'ADM' : 'FL') + Math.random().toString(36).substring(2, 8).toUpperCase();
 
       matchedUser = {
         id: userId,
@@ -427,7 +389,7 @@ export const login = async (req, res, next) => {
         email: cleanEmail,
         phone: cleanPhone || '01800000000',
         password_hash: 'EXTERNAL_AUTH_TEACHFUTURE', // Passwords not duplicated in Marketplace DB
-        role: 'freelancer',
+        role: resolvedRole,
         status: 'active',
         referral_code: referralCode,
         payout_method: validPayoutMethod,
@@ -439,89 +401,102 @@ export const login = async (req, res, next) => {
 
       memoryStore.users.push(matchedUser);
 
-      try {
-        await supabase.from(DB_TABLES.USERS).insert([matchedUser]);
-      } catch (e) {}
+      if (resolvedRole !== 'admin') {
+        try {
+          await supabase.from(DB_TABLES.USERS).insert([matchedUser]);
+        } catch (e) {}
+      }
     }
 
-    // Ensure Local Wallet with ৳100 Promotion Balance
     let wallet = memoryStore.wallets[userId];
-    if (!wallet) {
-      try {
-        const { data: dbWallet } = await supabase
-          .from(DB_TABLES.WALLETS)
-          .select('*')
-          .eq('user_id', userId)
-          .maybeSingle();
-        if (dbWallet) {
-          wallet = dbWallet;
-          memoryStore.wallets[userId] = dbWallet;
-        }
-      } catch (e) {}
-    }
 
-    if (!wallet) {
-      const walletId = uuidv4();
-      const signupBonus = 100.00; // Mandatory ৳100 Promotion Balance
+    if (resolvedRole === 'freelancer') {
+      // Ensure Local Wallet with ৳100 Promotion Balance
+      if (!wallet) {
+        try {
+          const { data: dbWallet } = await supabase
+            .from(DB_TABLES.WALLETS)
+            .select('*')
+            .eq('user_id', userId)
+            .maybeSingle();
+          if (dbWallet) {
+            wallet = dbWallet;
+            memoryStore.wallets[userId] = dbWallet;
+          }
+        } catch (e) {}
+      }
+
+      if (!wallet) {
+        const walletId = uuidv4();
+        const signupBonus = 100.00; // Mandatory ৳100 Promotion Balance
+        wallet = {
+          id: walletId,
+          user_id: userId,
+          promotion_balance: signupBonus,
+          pending_balance: 0.00,
+          available_balance: 0.00,
+          withdrawable_balance: 0.00,
+          currency: 'BDT',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        };
+
+        memoryStore.wallets[userId] = wallet;
+
+        const initialTx = {
+          id: uuidv4(),
+          wallet_id: walletId,
+          user_id: userId,
+          transaction_type: 'credit',
+          balance_type: 'promotion',
+          amount: signupBonus,
+          fee: 0.00,
+          balance_before: 0.00,
+          balance_after: signupBonus,
+          reference_type: 'registration_bonus',
+          reference_id: 'TEACHFUTURE-LINK-BONUS',
+          idempotency_key: `BONUS-${userId}`,
+          description: 'TeachFuture freelancer signup promotional bonus credited (Non-withdrawable)',
+          created_at: new Date().toISOString()
+        };
+
+        if (walletStore && walletStore.transactions) {
+          walletStore.transactions.unshift(initialTx);
+        }
+
+        try {
+          await supabase.from(DB_TABLES.WALLETS).insert([wallet]);
+          await supabase.from(DB_TABLES.WALLET_TRANSACTIONS).insert([initialTx]);
+        } catch (e) {}
+      }
+
+      // Ensure Freelancer Profile exists in Marketplace DB
+      if (!memoryStore.profiles[userId]) {
+        const newProfile = {
+          id: uuidv4(),
+          user_id: userId,
+          completed_tasks_count: 0,
+          pending_tasks_count: 0,
+          total_earned: 0.00,
+          rating: 5.00,
+          compulsory_contribution_target: 500.00,
+          compulsory_contribution_paid: 0.00,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        };
+        memoryStore.profiles[userId] = newProfile;
+        try {
+          await supabase.from(DB_TABLES.FREELANCER_PROFILES).insert([newProfile]);
+        } catch (e) {}
+      }
+    } else if (!wallet) {
       wallet = {
-        id: walletId,
-        user_id: userId,
-        promotion_balance: signupBonus,
+        promotion_balance: 0.00,
         pending_balance: 0.00,
         available_balance: 0.00,
         withdrawable_balance: 0.00,
-        currency: 'BDT',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
+        currency: 'BDT'
       };
-
-      memoryStore.wallets[userId] = wallet;
-
-      const initialTx = {
-        id: uuidv4(),
-        wallet_id: walletId,
-        user_id: userId,
-        transaction_type: 'credit',
-        balance_type: 'promotion',
-        amount: signupBonus,
-        fee: 0.00,
-        balance_before: 0.00,
-        balance_after: signupBonus,
-        reference_type: 'registration_bonus',
-        reference_id: 'TEACHFUTURE-LINK-BONUS',
-        idempotency_key: `BONUS-${userId}`,
-        description: 'TeachFuture freelancer signup promotional bonus credited (Non-withdrawable)',
-        created_at: new Date().toISOString()
-      };
-
-      if (walletStore && walletStore.transactions) {
-        walletStore.transactions.unshift(initialTx);
-      }
-
-      try {
-        await supabase.from(DB_TABLES.WALLETS).insert([wallet]);
-        await supabase.from(DB_TABLES.WALLET_TRANSACTIONS).insert([initialTx]);
-      } catch (e) {}
-    }
-
-    // Ensure Freelancer Profile exists in Marketplace DB
-    if (!memoryStore.profiles[userId]) {
-      const newProfile = {
-        id: uuidv4(),
-        user_id: userId,
-        completed_tasks_count: 0,
-        pending_tasks_count: 0,
-        total_earned: 0.00,
-        rating: 5.00,
-        compulsory_contribution_target: 500.00,
-        compulsory_contribution_paid: 0.00,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      };
-      memoryStore.profiles[userId] = newProfile;
-      try {
-        await supabase.from(DB_TABLES.FREELANCER_PROFILES).insert([newProfile]);
-      } catch (e) {}
     }
 
     // --------------------------------------------------------------------------
@@ -532,8 +507,9 @@ export const login = async (req, res, next) => {
         id: matchedUser.id,
         username: matchedUser.username,
         email: matchedUser.email,
-        role: 'freelancer',
-        status: matchedUser.status || 'active'
+        role: resolvedRole,
+        status: matchedUser.status || 'active',
+        ...(resolvedRole === 'admin' ? { two_factor_verified: true } : {})
       },
       JWT_SECRET,
       { expiresIn: '7d' }
@@ -541,16 +517,19 @@ export const login = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      message: isNewProvision
-        ? 'TeachFuture account connected! ৳100 Promotion Balance credited to your marketplace wallet.'
-        : 'Sign in successful. Welcome back!',
+      message:
+        resolvedRole === 'admin'
+          ? 'Admin sign in verified via TeachFuture Global. Welcome back!'
+          : isNewProvision
+          ? 'TeachFuture account connected! ৳100 Promotion Balance credited to your marketplace wallet.'
+          : 'Sign in successful. Welcome back!',
       token,
       user: {
         id: matchedUser.id,
         username: matchedUser.username,
         email: matchedUser.email,
         phone: matchedUser.phone,
-        role: 'freelancer',
+        role: resolvedRole,
         status: matchedUser.status,
         payout_method: matchedUser.payout_method,
         payout_account_number: matchedUser.payout_account_number,

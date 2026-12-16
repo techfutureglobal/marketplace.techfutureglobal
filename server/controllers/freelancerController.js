@@ -469,7 +469,7 @@ export const getEarningsAndLeaderboard = async (req, res) => {
   }
 
   const leaderboard = memoryStore.users
-    .filter(u => u.role === 'freelancer' && !u.leaderboard_excluded)
+    .filter(u => u.role === 'freelancer' && !(memoryStore.profiles[u.id]?.leaderboard_excluded))
     .map(u => {
       const prof = memoryStore.profiles[u.id] || {};
       const tier = resolveFreelancerTier(prof);
