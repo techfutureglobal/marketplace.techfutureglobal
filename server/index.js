@@ -58,10 +58,14 @@ app.use('/api/storage', storageRoutes);
 // Public Error Masking Middleware (Catches and sanitizes all uncaught errors)
 app.use(errorHandler);
 
-// Start Server
-app.listen(PORT, () => {
-  console.log(`=======================================================`);
-  console.log(`MicroJob BD API Server is actively running on port ${PORT}`);
-  console.log(`Base URL: http://localhost:${PORT}/api`);
-  console.log(`=======================================================`);
-});
+// Start Server only when running standalone (not inside Vercel Serverless)
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`=======================================================`);
+    console.log(`MicroJob BD API Server is actively running on port ${PORT}`);
+    console.log(`Base URL: http://localhost:${PORT}/api`);
+    console.log(`=======================================================`);
+  });
+}
+
+export default app;
