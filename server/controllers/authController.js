@@ -159,16 +159,19 @@ export const login = async (req, res, next) => {
 
     if (!localUser) {
       try {
-        const { data: dbUser } = await supabase
+        const { data: dbUser, error: dbErr } = await supabase
           .from(DB_TABLES.USERS)
           .select('*')
           .or(`email.ilike.${rawInput},username.ilike.${cleanId},phone.eq.${rawInput}`)
           .maybeSingle();
+        if (dbErr) {
+          console.error('[Primary DB Auth Query Error]', dbErr.message);
+        }
         if (dbUser) {
           localUser = dbUser;
         }
       } catch (e) {
-        // Continue to secondary client check
+        console.error('[Primary DB Auth Exception]', e.message);
       }
     }
 
@@ -565,10 +568,23 @@ export const getMe = async (req, res, next) => {
     }
 
     if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'User profile not found.'
-      });
+      if (req.user && req.user.id) {
+        // Serverless cold-start resilience: reconstruct session user from verified JWT
+        user = {
+          id: req.user.id,
+          username: req.user.username,
+          email: req.user.email,
+          phone: '',
+          role: req.user.role,
+          status: req.user.status || 'active',
+          created_at: new Date().toISOString()
+        };
+      } else {
+        return res.status(404).json({
+          success: false,
+          message: 'User profile not found.'
+        });
+      }
     }
 
     let wallet = memoryStore.wallets[userId];
