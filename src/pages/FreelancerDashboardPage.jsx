@@ -55,11 +55,22 @@ export const FreelancerDashboardPage = () => {
 
   const handleClaimJob = async (taskId) => {
     try {
+      const targetJob = jobs.find(j => j.id === taskId);
       const res = await api.claimJob(taskId);
       if (res.success) {
         showToast(res.message, 'success');
         loadJobs();
         refreshProfile();
+        // Immediately open proof submission form modal upon claiming
+        if (res.assignment) {
+          setSubmittingJob({
+            ...(targetJob || {}),
+            ...res.assignment,
+            assignment_id: res.assignment.id,
+            title: res.assignment.task_title || targetJob?.title || 'Micro Job',
+            proof_instructions: targetJob?.proof_instructions || 'Submit your proof and screenshot below.'
+          });
+        }
       }
     } catch (err) {
       showAlertModal({

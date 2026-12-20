@@ -14,6 +14,7 @@ import { BuyerOverviewSection } from '../components/buyer/BuyerOverviewSection.j
 import { CreateOrderSection } from '../components/buyer/CreateOrderSection.jsx';
 import { OrderListSection } from '../components/buyer/OrderListSection.jsx';
 import { BuyerPaymentHistorySection } from '../components/buyer/BuyerPaymentHistorySection.jsx';
+import { BuyerProofReviewSection } from '../components/buyer/BuyerProofReviewSection.jsx';
 import { PaymentSubmitModal } from '../components/buyer/PaymentSubmitModal.jsx';
 
 export const BuyerDashboardPage = () => {
@@ -109,6 +110,17 @@ export const BuyerDashboardPage = () => {
           >
             Payment History
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('proofs')}
+            className={`pb-3 border-b-2 transition-colors ${
+              activeTab === 'proofs'
+                ? 'border-teal-700 text-teal-700 dark:text-teal-400 font-bold'
+                : 'border-transparent text-slate-600 dark:text-gray-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Proof Reviews
+          </button>
         </div>
 
         {/* Section 2: Create Order Form */}
@@ -128,6 +140,11 @@ export const BuyerDashboardPage = () => {
         {/* Section 4: Payment Submissions History */}
         {activeTab === 'payments' && (
           <BuyerPaymentHistorySection />
+        )}
+
+        {/* Section 5: Freelancer Task Proof Reviews (Buyer Approval) */}
+        {activeTab === 'proofs' && (
+          <BuyerProofReviewSection onProofVerified={loadData} />
         )}
 
         {/* Payment Submission Dialog Modal */}

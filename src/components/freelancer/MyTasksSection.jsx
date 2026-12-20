@@ -58,6 +58,7 @@ export const MyTasksSection = ({ onSubmitProofClick }) => {
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="bg-slate-50 dark:bg-gray-950 border-b border-slate-200 dark:border-gray-800 text-xs font-bold text-slate-600 dark:text-gray-400 uppercase tracking-wider">
+                <th className="p-4">Order ID</th>
                 <th className="p-4">Platform</th>
                 <th className="p-4">Task Title</th>
                 <th className="p-4">Reward (BDT)</th>
@@ -76,6 +77,10 @@ export const MyTasksSection = ({ onSubmitProofClick }) => {
 
                 return (
                   <tr key={assignment.id} className="hover:bg-slate-50 dark:hover:bg-gray-800/40 transition-colors">
+                    <td className="p-4 font-mono text-xs font-bold text-slate-900 dark:text-white">
+                      {assignment.order_code ? `#${assignment.order_code}` : '—'}
+                    </td>
+
                     <td className="p-4 uppercase text-xs font-bold text-teal-700 dark:text-teal-400">
                       {assignment.platform}
                     </td>

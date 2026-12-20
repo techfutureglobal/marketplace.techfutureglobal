@@ -9,12 +9,13 @@ import { api } from '../../services/api.js';
 import { useNotification } from '../../context/NotificationContext.jsx';
 import { TableSkeleton } from '../common/Skeleton.jsx';
 import { EmptyState } from '../common/EmptyState.jsx';
-import { Check, X, Clock, ExternalLink } from 'lucide-react';
+import { Check, X, Clock, ExternalLink, Search } from 'lucide-react';
 
 export const OrderVerificationSection = () => {
   const { showToast, showConfirmModal } = useNotification();
   const [payments, setPayments] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [search, setSearch] = useState('');
 
   const fetchPayments = async () => {
     setIsLoading(true);
@@ -55,22 +56,47 @@ export const OrderVerificationSection = () => {
     }
   };
 
+  const filteredPayments = payments.filter(p => {
+    if (!search.trim()) return true;
+    const term = search.trim().toLowerCase();
+    return (
+      p.order_code?.toLowerCase().includes(term) ||
+      p.transaction_id?.toLowerCase().includes(term) ||
+      p.sender_number?.toLowerCase().includes(term) ||
+      p.payment_method?.toLowerCase().includes(term) ||
+      p.status?.toLowerCase().includes(term)
+    );
+  });
+
   return (
     <div className="bg-white dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-lg shadow-sm overflow-hidden">
-      <div className="p-4 sm:p-6 border-b border-slate-200 dark:border-gray-800">
-        <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-          Payment Verification Queue
-        </h3>
-        <p className="text-xs text-slate-500 dark:text-gray-400 mt-0.5">
-          Verify mobile banking Transaction IDs (TrxID) before activating campaigns on the public marketplace
-        </p>
+      <div className="p-4 sm:p-6 border-b border-slate-200 dark:border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+            Payment Verification Queue
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-gray-400 mt-0.5">
+            Verify mobile banking Transaction IDs (TrxID) before activating campaigns on the public marketplace
+          </p>
+        </div>
+
+        <div className="relative w-full sm:w-72">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search Order ID (#ORD-...), TrxID..."
+            className="w-full pl-8 pr-3 py-1.5 rounded bg-slate-50 dark:bg-gray-950 border border-slate-300 dark:border-gray-700 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-teal-600"
+          />
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2 pointer-events-none" />
+        </div>
       </div>
 
       {isLoading ? (
         <div className="p-6">
           <TableSkeleton rows={4} cols={6} />
         </div>
-      ) : payments.length === 0 ? (
+      ) : filteredPayments.length === 0 ? (
         <div className="p-8">
           <EmptyState
             title="No payment submissions"
@@ -92,7 +118,7 @@ export const OrderVerificationSection = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-gray-800">
-              {payments.map(p => {
+              {filteredPayments.map(p => {
                 let badge = 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300';
                 if (p.status === 'approved') badge = 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300';
                 if (p.status === 'rejected') badge = 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300';

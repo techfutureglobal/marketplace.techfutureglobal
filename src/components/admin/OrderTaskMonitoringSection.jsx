@@ -9,7 +9,7 @@ import { api } from '../../services/api.js';
 import { useNotification } from '../../context/NotificationContext.jsx';
 import { TableSkeleton } from '../common/Skeleton.jsx';
 import { EmptyState } from '../common/EmptyState.jsx';
-import { Activity, Check, Pause, Play, XCircle, ExternalLink } from 'lucide-react';
+import { Activity, Check, Pause, Play, XCircle, ExternalLink, Search } from 'lucide-react';
 
 export const OrderTaskMonitoringSection = () => {
   const { showToast } = useNotification();
@@ -17,6 +17,7 @@ export const OrderTaskMonitoringSection = () => {
   const [tasks, setTasks] = useState([]);
   const [orders, setOrders] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [search, setSearch] = useState('');
 
   const fetchMonitoring = async () => {
     setIsLoading(true);
@@ -50,9 +51,33 @@ export const OrderTaskMonitoringSection = () => {
     }
   };
 
+  const term = search.trim().toLowerCase();
+  const filteredTasks = tasks.filter(t => {
+    if (!term) return true;
+    return (
+      t.order_code?.toLowerCase().includes(term) ||
+      t.task_code?.toLowerCase().includes(term) ||
+      t.title?.toLowerCase().includes(term) ||
+      t.platform?.toLowerCase().includes(term) ||
+      t.creator_username?.toLowerCase().includes(term) ||
+      t.status?.toLowerCase().includes(term)
+    );
+  });
+
+  const filteredOrders = orders.filter(o => {
+    if (!term) return true;
+    return (
+      o.order_code?.toLowerCase().includes(term) ||
+      o.task_type?.toLowerCase().includes(term) ||
+      o.platform?.toLowerCase().includes(term) ||
+      o.buyer_username?.toLowerCase().includes(term) ||
+      o.status?.toLowerCase().includes(term)
+    );
+  });
+
   return (
     <div className="bg-white dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-lg shadow-sm overflow-hidden">
-      <div className="p-4 sm:p-6 border-b border-slate-200 dark:border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="p-4 sm:p-6 border-b border-slate-200 dark:border-gray-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
           <Activity className="w-5 h-5 text-teal-700 dark:text-teal-400" />
           <div>
@@ -65,29 +90,42 @@ export const OrderTaskMonitoringSection = () => {
           </div>
         </div>
 
-        <div className="flex gap-2 text-xs font-bold">
-          <button
-            type="button"
-            onClick={() => setView('tasks')}
-            className={`px-3.5 py-1.5 rounded transition-colors ${
-              view === 'tasks'
-                ? 'bg-teal-700 text-white'
-                : 'bg-slate-100 dark:bg-gray-800 text-slate-700 dark:text-gray-300'
-            }`}
-          >
-            Marketplace Tasks ({tasks.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setView('orders')}
-            className={`px-3.5 py-1.5 rounded transition-colors ${
-              view === 'orders'
-                ? 'bg-teal-700 text-white'
-                : 'bg-slate-100 dark:bg-gray-800 text-slate-700 dark:text-gray-300'
-            }`}
-          >
-            Buyer Orders ({orders.length})
-          </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative w-full sm:w-64">
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search Order ID (#ORD-...), user..."
+              className="w-full pl-8 pr-3 py-1.5 rounded bg-slate-50 dark:bg-gray-950 border border-slate-300 dark:border-gray-700 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-teal-600"
+            />
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2 pointer-events-none" />
+          </div>
+
+          <div className="flex gap-2 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setView('tasks')}
+              className={`px-3.5 py-1.5 rounded transition-colors ${
+                view === 'tasks'
+                  ? 'bg-teal-700 text-white'
+                  : 'bg-slate-100 dark:bg-gray-800 text-slate-700 dark:text-gray-300'
+              }`}
+            >
+              Marketplace Tasks ({filteredTasks.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('orders')}
+              className={`px-3.5 py-1.5 rounded transition-colors ${
+                view === 'orders'
+                  ? 'bg-teal-700 text-white'
+                  : 'bg-slate-100 dark:bg-gray-800 text-slate-700 dark:text-gray-300'
+              }`}
+            >
+              Buyer Orders ({filteredOrders.length})
+            </button>
+          </div>
         </div>
       </div>
 
@@ -96,16 +134,16 @@ export const OrderTaskMonitoringSection = () => {
           <TableSkeleton rows={4} cols={6} />
         </div>
       ) : view === 'tasks' ? (
-        tasks.length === 0 ? (
+        filteredTasks.length === 0 ? (
           <div className="p-8">
-            <EmptyState title="No tasks found" description="No marketplace tasks created yet." />
+            <EmptyState title="No tasks found" description="No marketplace tasks match your filter." />
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="bg-slate-50 dark:bg-gray-950 border-b border-slate-200 dark:border-gray-800 text-xs font-bold text-slate-600 dark:text-gray-400 uppercase tracking-wider">
-                  <th className="p-4">Task Code</th>
+                  <th className="p-4">Order ID</th>
                   <th className="p-4">Title &amp; Platform</th>
                   <th className="p-4">Creator</th>
                   <th className="p-4">Progress</th>
@@ -114,10 +152,10 @@ export const OrderTaskMonitoringSection = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-gray-800">
-                {tasks.map(t => (
+                {filteredTasks.map(t => (
                   <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-gray-800/40">
                     <td className="p-4 font-mono text-xs font-bold text-slate-900 dark:text-white">
-                      #{t.task_code}
+                      #{t.order_code || t.task_code}
                     </td>
                     <td className="p-4">
                       <div className="font-bold text-slate-900 dark:text-white">{t.title}</div>
@@ -200,9 +238,9 @@ export const OrderTaskMonitoringSection = () => {
             </table>
           </div>
         )
-      ) : orders.length === 0 ? (
+      ) : filteredOrders.length === 0 ? (
         <div className="p-8">
-          <EmptyState title="No buyer orders found" description="Buyer orders will appear here." />
+          <EmptyState title="No buyer orders found" description="No buyer orders match your filter." />
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -218,7 +256,7 @@ export const OrderTaskMonitoringSection = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-gray-800">
-              {orders.map(o => (
+              {filteredOrders.map(o => (
                 <tr key={o.id} className="hover:bg-slate-50 dark:hover:bg-gray-800/40">
                   <td className="p-4 font-mono text-xs font-bold text-slate-900 dark:text-white">
                     #{o.order_code}

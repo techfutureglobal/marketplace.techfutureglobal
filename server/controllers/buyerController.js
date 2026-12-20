@@ -5,6 +5,9 @@
 
 import { v4 as uuidv4 } from 'uuid';
 import { memoryStore } from './authController.js';
+import { supabase } from '../config/db.js';
+import { DB_TABLES } from '../../src/config/dbFields.js';
+import { processProofDecision } from '../config/proofEngine.js';
 
 // In-memory store for orders and payments
 export const ordersStore = {
@@ -111,7 +114,6 @@ export const createOrder = async (req, res, next) => {
       platform,
       task_type,
       target_link,
-      image_url: image_url || '',
       quantity: qty,
       unit_price,
       total_amount,
@@ -123,11 +125,29 @@ export const createOrder = async (req, res, next) => {
       updated_at: new Date().toISOString()
     };
 
-    ordersStore.orders.unshift(newOrder);
+    // Persist to Primary Supabase DB (buyer_orders)
+    const { error: dbOrderErr } = await supabase
+      .from(DB_TABLES.BUYER_ORDERS)
+      .insert([newOrder]);
 
-    // Update buyer profile stats
+    if (dbOrderErr) {
+      console.error('[DB buyer_orders insert error]', dbOrderErr.message);
+      return res.status(500).json({
+        success: false,
+        message: 'Unable to save order to database. Please try again.'
+      });
+    }
+
+    ordersStore.orders.unshift({ ...newOrder, image_url: image_url || '' });
+
+    // Update buyer profile stats in memory and DB
     if (memoryStore.profiles[buyerId]) {
       memoryStore.profiles[buyerId].orders_count = (memoryStore.profiles[buyerId].orders_count || 0) + 1;
+      supabase
+        .from(DB_TABLES.BUYER_PROFILES)
+        .update({ orders_count: memoryStore.profiles[buyerId].orders_count })
+        .eq('user_id', buyerId)
+        .then(() => {});
     }
 
     return res.status(201).json({
@@ -156,7 +176,19 @@ export const submitPayment = async (req, res, next) => {
       });
     }
 
-    const order = ordersStore.orders.find(o => o.id === order_id && o.buyer_id === buyerId);
+    let order = ordersStore.orders.find(o => o.id === order_id && o.buyer_id === buyerId);
+    if (!order) {
+      const { data: dbOrder } = await supabase
+        .from(DB_TABLES.BUYER_ORDERS)
+        .select('*')
+        .eq('id', order_id)
+        .eq('buyer_id', buyerId)
+        .maybeSingle();
+      if (dbOrder) {
+        order = dbOrder;
+        ordersStore.orders.unshift(dbOrder);
+      }
+    }
     if (!order) {
       return res.status(404).json({
         success: false,
@@ -164,10 +196,19 @@ export const submitPayment = async (req, res, next) => {
       });
     }
 
-    // Idempotency check: duplicate TrxID prevention
-    const existingPayment = ordersStore.payments.find(
-      p => p.transaction_id.toLowerCase().trim() === transaction_id.toLowerCase().trim()
+    // Idempotency check: duplicate TrxID prevention (memory + DB)
+    const cleanTrx = transaction_id.toLowerCase().trim();
+    let existingPayment = ordersStore.payments.find(
+      p => p.transaction_id.toLowerCase().trim() === cleanTrx
     );
+    if (!existingPayment) {
+      const { data: dbExistingPay } = await supabase
+        .from(DB_TABLES.ORDER_PAYMENTS)
+        .select('id')
+        .ilike('transaction_id', cleanTrx)
+        .maybeSingle();
+      if (dbExistingPay) existingPayment = dbExistingPay;
+    }
     if (existingPayment) {
       return res.status(409).json({
         success: false,
@@ -178,10 +219,9 @@ export const submitPayment = async (req, res, next) => {
     const paymentId = uuidv4();
     const idempotencyKey = `PAY-${transaction_id.toUpperCase()}-${Date.now()}`;
 
-    const newPayment = {
+    const dbPaymentRow = {
       id: paymentId,
       order_id: order.id,
-      order_code: order.order_code,
       buyer_id: buyerId,
       payment_method,
       sender_number,
@@ -191,6 +231,23 @@ export const submitPayment = async (req, res, next) => {
       idempotency_key: idempotencyKey,
       admin_notes: '',
       created_at: new Date().toISOString()
+    };
+
+    const { error: dbPayErr } = await supabase
+      .from(DB_TABLES.ORDER_PAYMENTS)
+      .insert([dbPaymentRow]);
+
+    if (dbPayErr) {
+      console.error('[DB order_payments insert error]', dbPayErr.message);
+      return res.status(500).json({
+        success: false,
+        message: 'Unable to save payment record to database. Please try again.'
+      });
+    }
+
+    const newPayment = {
+      ...dbPaymentRow,
+      order_code: order.order_code
     };
 
     ordersStore.payments.unshift(newPayment);
@@ -206,46 +263,166 @@ export const submitPayment = async (req, res, next) => {
 };
 
 /**
- * Get Buyer Orders
+ * Get Buyer Orders (Read directly from Primary Supabase DB)
  */
-export const getMyOrders = (req, res) => {
-  const buyerId = req.user.id;
-  const { status } = req.query;
+export const getMyOrders = async (req, res, next) => {
+  try {
+    const buyerId = req.user.id;
+    const { status } = req.query;
 
-  let list = ordersStore.orders.filter(o => o.buyer_id === buyerId);
-  if (status && status !== 'all') {
-    list = list.filter(o => o.status === status);
+    let query = supabase
+      .from(DB_TABLES.BUYER_ORDERS)
+      .select('*')
+      .eq('buyer_id', buyerId)
+      .order('created_at', { ascending: false });
+
+    if (status && status !== 'all') {
+      query = query.eq('status', status);
+    }
+
+    const { data: dbOrders, error: dbErr } = await query;
+    const { data: dbPayments } = await supabase
+      .from(DB_TABLES.ORDER_PAYMENTS)
+      .select('*')
+      .eq('buyer_id', buyerId)
+      .order('created_at', { ascending: false });
+
+    let list = !dbErr && dbOrders ? dbOrders : ordersStore.orders.filter(o => o.buyer_id === buyerId);
+    if (dbErr && status && status !== 'all') {
+      list = list.filter(o => o.status === status);
+    }
+
+    const paymentsList = dbPayments || ordersStore.payments.filter(p => p.buyer_id === buyerId);
+
+    // Attach associated payment if any
+    const enriched = list.map(order => {
+      const payment = paymentsList.find(p => p.order_id === order.id);
+      const progress_percentage = order.quantity > 0
+        ? Math.min(100, Math.round((order.completed_quantity / order.quantity) * 100))
+        : 0;
+
+      return {
+        ...order,
+        progress_percentage,
+        payment: payment || null
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      orders: enriched
+    });
+  } catch (err) {
+    next(err);
   }
-
-  // Attach associated payment if any
-  const enriched = list.map(order => {
-    const payment = ordersStore.payments.find(p => p.order_id === order.id);
-    const progress_percentage = order.quantity > 0 
-      ? Math.min(100, Math.round((order.completed_quantity / order.quantity) * 100)) 
-      : 0;
-
-    return {
-      ...order,
-      progress_percentage,
-      payment: payment || null
-    };
-  });
-
-  return res.status(200).json({
-    success: true,
-    orders: enriched
-  });
 };
 
 /**
- * Get Buyer Payment History
+ * Get Buyer Payment History (Read directly from Primary Supabase DB)
  */
-export const getMyPayments = (req, res) => {
-  const buyerId = req.user.id;
-  const list = ordersStore.payments.filter(p => p.buyer_id === buyerId);
+export const getMyPayments = async (req, res, next) => {
+  try {
+    const buyerId = req.user.id;
+    const { data: dbPayments, error: dbErr } = await supabase
+      .from(DB_TABLES.ORDER_PAYMENTS)
+      .select('*')
+      .eq('buyer_id', buyerId)
+      .order('created_at', { ascending: false });
 
-  return res.status(200).json({
-    success: true,
-    payments: list
-  });
+    const { data: dbOrders } = await supabase
+      .from(DB_TABLES.BUYER_ORDERS)
+      .select('id, order_code')
+      .eq('buyer_id', buyerId);
+
+    const rawList = !dbErr && dbPayments ? dbPayments : ordersStore.payments.filter(p => p.buyer_id === buyerId);
+    const list = rawList.map(p => {
+      const ord = (dbOrders || []).find(o => o.id === p.order_id);
+      return {
+        ...p,
+        order_code: p.order_code || ord?.order_code || ''
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      payments: list
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Get Submitted Proofs for Buyer's Campaigns (Primary Approval Queue)
+ */
+export const getBuyerProofs = async (req, res, next) => {
+  try {
+    const buyerId = req.user.id;
+    const { data: myTasks } = await supabase
+      .from(DB_TABLES.PROMOTION_TASKS)
+      .select('id, task_code, order_id, title, reward_per_task')
+      .eq('creator_id', buyerId);
+
+    if (!myTasks || myTasks.length === 0) {
+      return res.status(200).json({ success: true, proofs: [] });
+    }
+
+    const taskIds = myTasks.map(t => t.id);
+    const { data: dbProofs } = await supabase
+      .from(DB_TABLES.TASK_PROOFS)
+      .select('*')
+      .in('task_id', taskIds)
+      .order('created_at', { ascending: false });
+
+    const { data: myOrders } = await supabase
+      .from(DB_TABLES.BUYER_ORDERS)
+      .select('id, order_code')
+      .eq('buyer_id', buyerId);
+
+    const { data: dbUsers } = await supabase
+      .from(DB_TABLES.USERS)
+      .select('id, username');
+
+    const enriched = (dbProofs || []).map(p => {
+      const task = myTasks.find(t => t.id === p.task_id);
+      const order = task?.order_id ? (myOrders || []).find(o => o.id === task.order_id) : null;
+      const usr = (dbUsers || memoryStore.users).find(u => u.id === p.freelancer_id);
+
+      return {
+        ...p,
+        order_code: order?.order_code || task?.task_code || '',
+        task_title: task?.title || 'Micro Job',
+        freelancer_username: usr?.username || 'Freelancer',
+        reward_amount: task?.reward_per_task || 0
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      proofs: enriched
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Buyer Approves or Rejects a Submitted Proof for Their Own Campaign
+ */
+export const verifyBuyerProof = async (req, res, next) => {
+  try {
+    const { proofId } = req.params;
+    const { action, feedback } = req.body;
+    const result = await processProofDecision({
+      proofId,
+      action,
+      feedback,
+      actorUser: req.user,
+      isBuyer: true,
+      ip: req.ip || '127.0.0.1'
+    });
+    return res.status(result.status).json(result.body);
+  } catch (err) {
+    next(err);
+  }
 };

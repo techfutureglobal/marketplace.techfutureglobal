@@ -73,10 +73,17 @@ export const AvailableJobsSection = ({ jobs = [], isLoading = false, onClaimJob,
                 className="bg-white dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-lg p-6 shadow-sm flex flex-col justify-between space-y-4"
               >
                 <div className="space-y-3">
-                  <div className="flex justify-between items-start">
-                    <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300">
-                      {job.platform}
-                    </span>
+                  <div className="flex justify-between items-start gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300">
+                        {job.platform}
+                      </span>
+                      {job.order_code && (
+                        <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 dark:bg-gray-800 dark:text-gray-300">
+                          #{job.order_code}
+                        </span>
+                      )}
+                    </div>
                     <span className="text-base font-black text-emerald-700 dark:text-emerald-400">
                       ৳{Number(job.reward_per_task).toFixed(2)}
                     </span>

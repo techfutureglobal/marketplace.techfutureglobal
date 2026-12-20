@@ -93,6 +93,16 @@ export const api = {
     headers: getAuthHeaders()
   }).then(handleResponse),
 
+  getBuyerProofs: () => fetch(`${API_BASE}/buyer/proofs`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  verifyBuyerProof: (proofId, payload) => fetch(`${API_BASE}/buyer/proofs/${proofId}/verify`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
   // Freelancer Operations
   getAvailableJobs: (platform = 'all') => fetch(`${API_BASE}/freelancer/jobs?platform=${platform}`, {
     headers: getAuthHeaders()

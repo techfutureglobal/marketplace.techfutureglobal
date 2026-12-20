@@ -7,7 +7,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api.js';
 import { useNotification } from '../../context/NotificationContext.jsx';
-import { PlusCircle, ArrowRight, ShieldCheck, HelpCircle, UploadCloud, CheckCircle2, Loader2, X } from 'lucide-react';
+import { PlusCircle } from 'lucide-react';
 import { Skeleton } from '../common/Skeleton.jsx';
 
 export const CreateOrderSection = ({ onOrderCreated }) => {
@@ -18,39 +18,10 @@ export const CreateOrderSection = ({ onOrderCreated }) => {
   const [platform, setPlatform] = useState('facebook');
   const [taskType, setTaskType] = useState('');
   const [targetLink, setTargetLink] = useState('');
-  const [imageUrl, setImageUrl] = useState('');
-  const [isUploadingImage, setIsUploadingImage] = useState(false);
-  const [uploadMeta, setUploadMeta] = useState(null);
   const [quantity, setQuantity] = useState(50);
   const [notes, setNotes] = useState('');
   const [consent, setConsent] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const handleImageUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      showToast('Please select a valid image file.', 'warning');
-      return;
-    }
-
-    setIsUploadingImage(true);
-    try {
-      const res = await api.uploadImage(file, 'orders');
-      if (res.success && res.url) {
-        setImageUrl(res.url);
-        setUploadMeta({
-          fileName: res.fileName,
-          webpSize: res.webpSize
-        });
-        showToast('Campaign image optimized to .webp and uploaded!', 'success');
-      }
-    } catch (err) {
-      showToast(err.message || 'Image upload failed.', 'danger');
-    } finally {
-      setIsUploadingImage(false);
-    }
-  };
 
   useEffect(() => {
     let isMounted = true;
@@ -114,7 +85,6 @@ export const CreateOrderSection = ({ onOrderCreated }) => {
         platform,
         task_type: taskType,
         target_link: targetLink.trim(),
-        image_url: imageUrl.trim(),
         quantity: parseInt(quantity, 10),
         non_refundable_consent: consent,
         notes: notes.trim()
@@ -124,8 +94,6 @@ export const CreateOrderSection = ({ onOrderCreated }) => {
         showToast(`Order #${res.order.order_code} created successfully!`, 'success');
         onOrderCreated(res.order);
         setTargetLink('');
-        setImageUrl('');
-        setUploadMeta(null);
         setNotes('');
         setConsent(false);
       }
@@ -178,11 +146,10 @@ export const CreateOrderSection = ({ onOrderCreated }) => {
                 key={p}
                 type="button"
                 onClick={() => handlePlatformChange(p)}
-                className={`py-2 px-3 text-xs font-bold rounded uppercase border transition-colors ${
-                  platform === p
-                    ? 'bg-teal-700 text-white border-teal-700'
-                    : 'bg-slate-50 dark:bg-gray-800 text-slate-700 dark:text-gray-300 border-slate-200 dark:border-gray-700 hover:border-teal-600'
-                }`}
+                className={`py-2 px-3 text-xs font-bold rounded uppercase border transition-colors ${platform === p
+                  ? 'bg-teal-700 text-white border-teal-700'
+                  : 'bg-slate-50 dark:bg-gray-800 text-slate-700 dark:text-gray-300 border-slate-200 dark:border-gray-700 hover:border-teal-600'
+                  }`}
               >
                 {p}
               </button>
@@ -224,56 +191,6 @@ export const CreateOrderSection = ({ onOrderCreated }) => {
           <p className="mt-1 text-[11px] text-slate-500 dark:text-gray-400">
             Ensure your post, video, or profile is set to public so freelancers can complete and submit proof.
           </p>
-        </div>
-
-        {/* Campaign Image Upload (.webp optimized -> Backblaze B2) */}
-        <div className="space-y-2">
-          <label className="block text-xs font-bold text-slate-700 dark:text-gray-300 uppercase tracking-wider">
-            Campaign Image / Reference Screenshot (Optional • Auto .webp)
-          </label>
-          <label className="flex flex-col items-center justify-center w-full p-3.5 rounded-lg border-2 border-dashed border-slate-300 dark:border-gray-700 bg-slate-50 dark:bg-gray-950 hover:border-teal-600 dark:hover:border-teal-500 transition-colors cursor-pointer">
-            <input
-              type="file"
-              accept="image/*"
-              onChange={handleImageUpload}
-              disabled={isUploadingImage}
-              className="hidden"
-            />
-            {isUploadingImage ? (
-              <div className="flex items-center gap-2 text-xs font-semibold text-teal-700 dark:text-teal-400">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Optimizing to .webp &amp; uploading...</span>
-              </div>
-            ) : uploadMeta ? (
-              <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Uploaded as .webp ({Math.max(1, Math.round(uploadMeta.webpSize / 1024))} KB)</span>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-gray-300">
-                <UploadCloud className="w-4 h-4 text-teal-700 dark:text-teal-400" />
-                <span>Upload Campaign Image (PNG/JPG/WebP)</span>
-              </div>
-            )}
-          </label>
-
-          {imageUrl && (
-            <div className="flex items-center gap-3 p-2 rounded border border-slate-200 dark:border-gray-800 bg-slate-50 dark:bg-gray-950">
-              <img src={imageUrl} alt="Campaign preview" className="w-10 h-10 rounded object-cover border border-slate-200 dark:border-gray-700" />
-              <span className="text-xs text-slate-600 dark:text-gray-400 truncate flex-1">{imageUrl}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setImageUrl('');
-                  setUploadMeta(null);
-                }}
-                aria-label="Remove image"
-                className="p-1 text-slate-400 hover:text-rose-600"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          )}
         </div>
 
         {/* Quantity */}
@@ -321,7 +238,7 @@ export const CreateOrderSection = ({ onOrderCreated }) => {
         </div>
 
         {/* Non-Refundable Consent Checkbox */}
-        <div className="p-3.5 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800">
+        <div className="p-3.5 rounded bg-amber-50border border-amber-300">
           <label className="flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200 cursor-pointer">
             <input
               type="checkbox"
@@ -338,11 +255,12 @@ export const CreateOrderSection = ({ onOrderCreated }) => {
 
         <button
           type="submit"
-          disabled={isSubmitting}
-          className="w-full py-3.5 rounded text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-60"
+          disabled={isSubmitting || !consent}
+          className="w-full py-3.5 rounded text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <PlusCircle className="w-4 h-4" />
-          <span>{isSubmitting ? 'Placing Order...' : `Confirm Order for ৳${totalAmount.toFixed(2)}`}</span>
+          <span>{isSubmitting ? 'Placing Order...' : `Confirm Order for ৳${totalAmount.toFixed(2)}`
+          }</span>
         </button>
       </form>
     </div>

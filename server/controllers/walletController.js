@@ -9,24 +9,7 @@ import { memoryStore } from './authController.js';
 import { PLATFORM_CONFIG } from '../../src/config/dbConfig.js';
 
 export const walletStore = {
-  transactions: [
-    {
-      id: 'tx-init-admin',
-      wallet_id: 'admin-wallet-001',
-      user_id: 'admin-001',
-      transaction_type: 'credit',
-      balance_type: 'available',
-      amount: 10000.00,
-      fee: 0.00,
-      balance_before: 0.00,
-      balance_after: 10000.00,
-      reference_type: 'admin_adjustment',
-      reference_id: 'SYSTEM-RESERVE',
-      idempotency_key: 'INIT-ADMIN-CAPITAL',
-      description: 'Platform liquidity reserve provisioned',
-      created_at: new Date().toISOString()
-    }
-  ],
+  transactions: [],
   withdrawals: []
 };
 

@@ -9,105 +9,84 @@ import { memoryStore } from './authController.js';
 import { ordersStore } from './buyerController.js';
 import { walletStore } from './walletController.js';
 import { getFreelancerRankSummary, resolveFreelancerTier } from '../config/rankEngine.js';
-import { teachfutureSupabase } from '../config/db.js';
+import { supabase, teachfutureSupabase } from '../config/db.js';
+import { DB_TABLES } from '../../src/config/dbFields.js';
 
-// In-memory store for micro job tasks and proofs
+// In-memory session store (strictly zero dummy tasks)
 export const tasksStore = {
-  tasks: [
-    {
-      id: 'task-101',
-      task_code: 'TSK-100101',
-      creator_id: 'admin-001',
-      creator_type: 'buyer',
-      platform: 'facebook',
-      task_type: 'Page Follow / Like',
-      title: 'Follow Official Facebook Business Page',
-      target_link: 'https://facebook.com/techfutureglobal',
-      reward_per_task: 0.90,
-      total_quantity: 100,
-      claimed_quantity: 24,
-      completed_quantity: 18,
-      proof_type: 'screenshot',
-      proof_instructions: 'Take a clear screenshot showing the "Liked/Following" button pressed on our page. Upload screenshot link or file.',
-      deadline: new Date(Date.now() + 7 * 86400000).toISOString(),
-      status: 'active',
-      created_at: new Date().toISOString()
-    },
-    {
-      id: 'task-102',
-      task_code: 'TSK-100102',
-      creator_id: 'admin-001',
-      creator_type: 'buyer',
-      platform: 'youtube',
-      task_type: 'Channel Subscribe',
-      title: 'Subscribe to YouTube Tech Channel',
-      target_link: 'https://youtube.com/@techfutureglobal',
-      reward_per_task: 1.40,
-      total_quantity: 50,
-      claimed_quantity: 15,
-      completed_quantity: 12,
-      proof_type: 'screenshot',
-      proof_instructions: 'Subscribe to the channel, click bell icon and submit screenshot proof with your channel username.',
-      deadline: new Date(Date.now() + 5 * 86400000).toISOString(),
-      status: 'active',
-      created_at: new Date().toISOString()
-    },
-    {
-      id: 'task-103',
-      task_code: 'TSK-100103',
-      creator_id: 'admin-001',
-      creator_type: 'buyer',
-      platform: 'tiktok',
-      task_type: 'Video Like & Favorite',
-      title: 'Like and Add Video to Favorites',
-      target_link: 'https://tiktok.com/@techfutureglobal/video/1',
-      reward_per_task: 0.50,
-      total_quantity: 200,
-      claimed_quantity: 42,
-      completed_quantity: 35,
-      proof_type: 'text',
-      proof_instructions: 'Like the video, add to favorite, and submit your TikTok handle / username.',
-      deadline: new Date(Date.now() + 3 * 86400000).toISOString(),
-      status: 'active',
-      created_at: new Date().toISOString()
-    }
-  ],
+  tasks: [],
   assignments: [],
   proofs: []
 };
 
 /**
- * Get Available Micro Jobs for Marketplace
+ * Get Available Micro Jobs for Marketplace (Primary Supabase DB)
  */
-export const getAvailableJobs = (req, res) => {
-  const userId = req.user ? req.user.id : null;
-  const { platform } = req.query;
+export const getAvailableJobs = async (req, res, next) => {
+  try {
+    const userId = req.user ? req.user.id : null;
+    const { platform } = req.query;
 
-  let activeTasks = tasksStore.tasks.filter(t => t.status === 'active');
-  if (platform && platform !== 'all') {
-    activeTasks = activeTasks.filter(t => t.platform.toLowerCase() === platform.toLowerCase());
+    let query = supabase
+      .from(DB_TABLES.PROMOTION_TASKS)
+      .select('*')
+      .eq('status', 'active')
+      .order('created_at', { ascending: false });
+
+    if (platform && platform !== 'all') {
+      query = query.ilike('platform', platform);
+    }
+
+    const { data: dbTasks, error: dbErr } = await query;
+    let activeTasks = !dbErr && dbTasks ? dbTasks : tasksStore.tasks.filter(t => t.status === 'active');
+
+    if (dbErr && platform && platform !== 'all') {
+      activeTasks = activeTasks.filter(t => t.platform.toLowerCase() === platform.toLowerCase());
+    }
+
+    // Load linked buyer_orders for unified order_code (#ORD-xxxxxx)
+    const { data: dbOrders } = await supabase
+      .from(DB_TABLES.BUYER_ORDERS)
+      .select('id, order_code');
+
+    // Load user assignments from DB if authenticated
+    let userAssignments = [];
+    if (userId) {
+      const { data: dbAssigns } = await supabase
+        .from(DB_TABLES.TASK_ASSIGNMENTS)
+        .select('*')
+        .eq('freelancer_id', userId);
+      userAssignments = dbAssigns || tasksStore.assignments.filter(a => a.freelancer_id === userId);
+    }
+
+    // Filter tasks to show user assignment state if authenticated
+    const jobs = activeTasks.map(task => {
+      const userAssignment = userId
+        ? userAssignments.find(a => a.task_id === task.id)
+        : null;
+
+      const linkedOrder = task.order_id
+        ? (dbOrders || ordersStore.orders).find(o => o.id === task.order_id)
+        : null;
+
+      const remainingSlots = Math.max(0, task.total_quantity - task.completed_quantity);
+
+      return {
+        ...task,
+        order_code: linkedOrder?.order_code || task.task_code,
+        remaining_slots: remainingSlots,
+        user_status: userAssignment ? userAssignment.status : 'unclaimed',
+        assignment_id: userAssignment ? userAssignment.id : null
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      jobs
+    });
+  } catch (err) {
+    next(err);
   }
-
-  // Filter tasks to show user assignment state if authenticated
-  const jobs = activeTasks.map(task => {
-    const userAssignment = userId 
-      ? tasksStore.assignments.find(a => a.task_id === task.id && a.freelancer_id === userId)
-      : null;
-    
-    const remainingSlots = Math.max(0, task.total_quantity - task.completed_quantity);
-
-    return {
-      ...task,
-      remaining_slots: remainingSlots,
-      user_status: userAssignment ? userAssignment.status : 'unclaimed',
-      assignment_id: userAssignment ? userAssignment.id : null
-    };
-  });
-
-  return res.status(200).json({
-    success: true,
-    jobs
-  });
 };
 
 /**
@@ -122,15 +101,35 @@ export const claimJob = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Task ID is required.' });
     }
 
-    const task = tasksStore.tasks.find(t => t.id === task_id);
+    let task = tasksStore.tasks.find(t => t.id === task_id);
+    if (!task) {
+      const { data: dbTask } = await supabase
+        .from(DB_TABLES.PROMOTION_TASKS)
+        .select('*')
+        .eq('id', task_id)
+        .maybeSingle();
+      if (dbTask) {
+        task = dbTask;
+        tasksStore.tasks.unshift(dbTask);
+      }
+    }
     if (!task || task.status !== 'active') {
       return res.status(404).json({ success: false, message: 'This job is no longer active or available.' });
     }
 
-    // Check if freelancer already claimed or completed this task
-    const existing = tasksStore.assignments.find(
+    // Check if freelancer already claimed or completed this task (DB + memory)
+    let existing = tasksStore.assignments.find(
       a => a.task_id === task_id && a.freelancer_id === freelancerId
     );
+    if (!existing) {
+      const { data: dbExisting } = await supabase
+        .from(DB_TABLES.TASK_ASSIGNMENTS)
+        .select('*')
+        .eq('task_id', task_id)
+        .eq('freelancer_id', freelancerId)
+        .maybeSingle();
+      if (dbExisting) existing = dbExisting;
+    }
     if (existing) {
       return res.status(400).json({
         success: false,
@@ -163,23 +162,43 @@ export const claimJob = async (req, res, next) => {
 
     // Atomically increment claimed quantity
     task.claimed_quantity += 1;
+    await supabase
+      .from(DB_TABLES.PROMOTION_TASKS)
+      .update({ claimed_quantity: task.claimed_quantity, updated_at: new Date().toISOString() })
+      .eq('id', task.id);
 
     // Assignment expires in 2 hours
     const expiresAt = new Date(Date.now() + 2 * 3600 * 1000).toISOString();
     const assignmentId = uuidv4();
 
-    const newAssignment = {
+    const dbAssignmentRow = {
       id: assignmentId,
       task_id: task.id,
-      task_title: task.title,
-      platform: task.platform,
-      reward_per_task: effectiveReward,
-      target_link: task.target_link,
       freelancer_id: freelancerId,
       status: 'claimed',
       claimed_at: new Date().toISOString(),
       expires_at: expiresAt,
       created_at: new Date().toISOString()
+    };
+
+    const { error: dbAssignErr } = await supabase
+      .from(DB_TABLES.TASK_ASSIGNMENTS)
+      .insert([dbAssignmentRow]);
+
+    if (dbAssignErr) {
+      console.error('[DB task_assignments insert error]', dbAssignErr.message);
+      return res.status(500).json({
+        success: false,
+        message: 'Unable to claim job in database. Please try again.'
+      });
+    }
+
+    const newAssignment = {
+      ...dbAssignmentRow,
+      task_title: task.title,
+      platform: task.platform,
+      reward_per_task: effectiveReward,
+      target_link: task.target_link
     };
 
     tasksStore.assignments.unshift(newAssignment);
@@ -212,9 +231,32 @@ export const submitProof = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Assignment ID is required.' });
     }
 
-    const assignment = tasksStore.assignments.find(
+    let assignment = tasksStore.assignments.find(
       a => a.id === assignment_id && a.freelancer_id === freelancerId
     );
+    if (!assignment) {
+      const { data: dbAssign } = await supabase
+        .from(DB_TABLES.TASK_ASSIGNMENTS)
+        .select('*')
+        .eq('id', assignment_id)
+        .eq('freelancer_id', freelancerId)
+        .maybeSingle();
+      if (dbAssign) {
+        const { data: dbTask } = await supabase
+          .from(DB_TABLES.PROMOTION_TASKS)
+          .select('title, platform, reward_per_task, target_link')
+          .eq('id', dbAssign.task_id)
+          .maybeSingle();
+        assignment = {
+          ...dbAssign,
+          task_title: dbTask?.title || 'Micro Job',
+          platform: dbTask?.platform || 'other',
+          reward_per_task: dbTask?.reward_per_task || 0,
+          target_link: dbTask?.target_link || ''
+        };
+        tasksStore.assignments.unshift(assignment);
+      }
+    }
 
     if (!assignment) {
       return res.status(404).json({ success: false, message: 'Claimed assignment not found.' });
@@ -235,14 +277,11 @@ export const submitProof = async (req, res, next) => {
     }
 
     const proofId = uuidv4();
-    const newProof = {
+    const dbProofRow = {
       id: proofId,
       assignment_id: assignment.id,
       task_id: assignment.task_id,
-      task_title: assignment.task_title,
       freelancer_id: freelancerId,
-      freelancer_username: req.user.username,
-      reward_amount: assignment.reward_per_task,
       proof_text: proof_text || '',
       proof_screenshot_url: proof_screenshot_url || '',
       status: 'pending',
@@ -250,18 +289,57 @@ export const submitProof = async (req, res, next) => {
       created_at: new Date().toISOString()
     };
 
+    const { error: dbProofErr } = await supabase
+      .from(DB_TABLES.TASK_PROOFS)
+      .insert([dbProofRow]);
+
+    if (dbProofErr) {
+      console.error('[DB task_proofs insert error]', dbProofErr.message);
+      return res.status(500).json({
+        success: false,
+        message: 'Unable to save task proof to database. Please try again.'
+      });
+    }
+
+    await supabase
+      .from(DB_TABLES.TASK_ASSIGNMENTS)
+      .update({ status: 'submitted' })
+      .eq('id', assignment.id);
+
+    const newProof = {
+      ...dbProofRow,
+      task_title: assignment.task_title,
+      freelancer_username: req.user.username,
+      reward_amount: assignment.reward_per_task
+    };
+
     assignment.status = 'submitted';
     tasksStore.proofs.unshift(newProof);
 
-    // Update pending balance in freelancer wallet
-    const wallet = memoryStore.wallets[freelancerId];
+    // Update pending balance in freelancer wallet (memory + DB)
+    let wallet = memoryStore.wallets[freelancerId];
+    if (!wallet) {
+      const { data: dbWallet } = await supabase
+        .from(DB_TABLES.WALLETS)
+        .select('*')
+        .eq('user_id', freelancerId)
+        .maybeSingle();
+      if (dbWallet) {
+        wallet = dbWallet;
+        memoryStore.wallets[freelancerId] = dbWallet;
+      }
+    }
     if (wallet) {
       wallet.pending_balance = Number((Number(wallet.pending_balance || 0) + Number(assignment.reward_per_task)).toFixed(2));
+      await supabase
+        .from(DB_TABLES.WALLETS)
+        .update({ pending_balance: wallet.pending_balance, updated_at: new Date().toISOString() })
+        .eq('user_id', freelancerId);
     }
 
     return res.status(201).json({
       success: true,
-      message: 'Proof submitted successfully! Admin will review your submission and release reward into your Available Balance.',
+      message: 'Proof submitted successfully! Buyer or Admin will review your submission and release reward.',
       proof: newProof
     });
   } catch (err) {
@@ -366,24 +444,61 @@ export const postPromotionTask = async (req, res, next) => {
 };
 
 /**
- * Get Freelancer's Claimed & Submitted Tasks
+ * Get Freelancer's Claimed & Submitted Tasks (Primary Supabase DB)
  */
-export const getMyTasks = (req, res) => {
-  const freelancerId = req.user.id;
-  const userAssignments = tasksStore.assignments.filter(a => a.freelancer_id === freelancerId);
+export const getMyTasks = async (req, res, next) => {
+  try {
+    const freelancerId = req.user.id;
+    const { data: dbAssignments, error: dbErr } = await supabase
+      .from(DB_TABLES.TASK_ASSIGNMENTS)
+      .select('*')
+      .eq('freelancer_id', freelancerId)
+      .order('created_at', { ascending: false });
 
-  const enriched = userAssignments.map(assignment => {
-    const proof = tasksStore.proofs.find(p => p.assignment_id === assignment.id);
-    return {
-      ...assignment,
-      proof: proof || null
-    };
-  });
+    const { data: dbTasks } = await supabase
+      .from(DB_TABLES.PROMOTION_TASKS)
+      .select('id, task_code, order_id, title, platform, reward_per_task, target_link');
 
-  return res.status(200).json({
-    success: true,
-    tasks: enriched
-  });
+    const { data: dbOrders } = await supabase
+      .from(DB_TABLES.BUYER_ORDERS)
+      .select('id, order_code');
+
+    const { data: dbProofs } = await supabase
+      .from(DB_TABLES.TASK_PROOFS)
+      .select('*')
+      .eq('freelancer_id', freelancerId);
+
+    const userAssignments = !dbErr && dbAssignments
+      ? dbAssignments
+      : tasksStore.assignments.filter(a => a.freelancer_id === freelancerId);
+
+    const proofsSource = dbProofs || tasksStore.proofs;
+
+    const enriched = userAssignments.map(assignment => {
+      const task = (dbTasks || tasksStore.tasks).find(t => t.id === assignment.task_id);
+      const order = task?.order_id
+        ? (dbOrders || ordersStore.orders).find(o => o.id === task.order_id)
+        : null;
+      const proof = proofsSource.find(p => p.assignment_id === assignment.id);
+
+      return {
+        ...assignment,
+        task_title: assignment.task_title || task?.title || 'Micro Job',
+        platform: assignment.platform || task?.platform || 'other',
+        reward_per_task: assignment.reward_per_task || task?.reward_per_task || 0,
+        target_link: assignment.target_link || task?.target_link || '',
+        order_code: order?.order_code || task?.task_code || '',
+        proof: proof || null
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      tasks: enriched
+    });
+  } catch (err) {
+    next(err);
+  }
 };
 
 /**

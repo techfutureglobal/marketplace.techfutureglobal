@@ -11,6 +11,9 @@ import { tasksStore } from './freelancerController.js';
 import { walletStore } from './walletController.js';
 import { deleteFromB2 } from '../config/storage.js';
 import { rankStore, resolveFreelancerTier } from '../config/rankEngine.js';
+import { supabase } from '../config/db.js';
+import { DB_TABLES } from '../../src/config/dbFields.js';
+import { processProofDecision } from '../config/proofEngine.js';
 
 export const adminStore = {
   cmsSettings: {
@@ -147,13 +150,35 @@ export const updateUserStatus = (req, res) => {
 };
 
 /**
- * Get All Payments for Verification
+ * Get All Payments for Verification (Primary Supabase DB + Memory Fallback)
  */
-export const getAllPayments = (req, res) => {
-  return res.status(200).json({
-    success: true,
-    payments: ordersStore.payments
-  });
+export const getAllPayments = async (req, res, next) => {
+  try {
+    const { data: dbPayments, error: dbErr } = await supabase
+      .from(DB_TABLES.ORDER_PAYMENTS)
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    const { data: dbOrders } = await supabase
+      .from(DB_TABLES.BUYER_ORDERS)
+      .select('id, order_code');
+
+    const rawPayments = !dbErr && dbPayments ? dbPayments : ordersStore.payments;
+    const enriched = rawPayments.map(p => {
+      const ord = (dbOrders || ordersStore.orders).find(o => o.id === p.order_id);
+      return {
+        ...p,
+        order_code: p.order_code || ord?.order_code || ''
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      payments: enriched
+    });
+  } catch (err) {
+    next(err);
+  }
 };
 
 /**
@@ -164,7 +189,18 @@ export const verifyPayment = async (req, res, next) => {
     const { paymentId } = req.params;
     const { action, admin_notes } = req.body; // 'approve' | 'reject'
 
-    const payment = ordersStore.payments.find(p => p.id === paymentId);
+    let payment = ordersStore.payments.find(p => p.id === paymentId);
+    if (!payment) {
+      const { data: dbPay } = await supabase
+        .from(DB_TABLES.ORDER_PAYMENTS)
+        .select('*')
+        .eq('id', paymentId)
+        .maybeSingle();
+      if (dbPay) {
+        payment = dbPay;
+        ordersStore.payments.unshift(dbPay);
+      }
+    }
     if (!payment) {
       return res.status(404).json({ success: false, message: 'Payment record not found.' });
     }
@@ -176,47 +212,94 @@ export const verifyPayment = async (req, res, next) => {
       });
     }
 
-    const order = ordersStore.orders.find(o => o.id === payment.order_id);
+    let order = ordersStore.orders.find(o => o.id === payment.order_id);
+    if (!order) {
+      const { data: dbOrd } = await supabase
+        .from(DB_TABLES.BUYER_ORDERS)
+        .select('*')
+        .eq('id', payment.order_id)
+        .maybeSingle();
+      if (dbOrd) {
+        order = dbOrd;
+        ordersStore.orders.unshift(dbOrd);
+      }
+    }
 
     if (action === 'approve') {
+      const verifiedAt = new Date().toISOString();
+      const adminNotes = admin_notes || `Payment verified by ${req.user.username} against mobile wallet.`;
+
+      const { error: payUpdErr } = await supabase
+        .from(DB_TABLES.ORDER_PAYMENTS)
+        .update({
+          status: 'approved',
+          verified_at: verifiedAt,
+          admin_notes: adminNotes
+        })
+        .eq('id', paymentId);
+
+      if (payUpdErr) {
+        console.error('[DB order_payments update error]', payUpdErr.message);
+        return res.status(500).json({
+          success: false,
+          message: 'Unable to update payment status in database.'
+        });
+      }
+
       payment.status = 'approved';
       payment.verified_by = req.user.id;
-      payment.verified_at = new Date().toISOString();
-      payment.admin_notes = admin_notes || 'Payment verified and verified against mobile wallet.';
+      payment.verified_at = verifiedAt;
+      payment.admin_notes = adminNotes;
 
       if (order) {
         order.status = 'active';
+        await supabase
+          .from(DB_TABLES.BUYER_ORDERS)
+          .update({ status: 'active', updated_at: new Date().toISOString() })
+          .eq('id', order.id);
 
-        // Auto-spawn promotion task in marketplace for freelancers!
-        const rate = ordersStore.rates.find(
-          r => r.platform.toLowerCase() === order.platform.toLowerCase() && 
-               r.task_type.toLowerCase() === order.task_type.toLowerCase()
-        );
-        const freelancerReward = rate ? Number(rate.freelancer_reward) : 1.00;
+        // Auto-spawn promotion task in marketplace for freelancers if not already created
+        const { data: existingTask } = await supabase
+          .from(DB_TABLES.PROMOTION_TASKS)
+          .select('id')
+          .eq('order_id', order.id)
+          .maybeSingle();
 
-        const newMarketplaceTask = {
-          id: uuidv4(),
-          task_code: 'TSK-' + Math.floor(100000 + Math.random() * 900000),
-          order_id: order.id,
-          creator_id: order.buyer_id,
-          creator_type: 'buyer',
-          platform: order.platform,
-          task_type: order.task_type,
-          title: `${order.platform.toUpperCase()} - ${order.task_type}`,
-          target_link: order.target_link,
-          image_url: order.image_url || '',
-          reward_per_task: freelancerReward,
-          total_quantity: order.quantity,
-          claimed_quantity: 0,
-          completed_quantity: 0,
-          proof_type: 'screenshot',
-          proof_instructions: 'Complete the requested social action on the target link and upload screenshot proof showing your account active.',
-          deadline: new Date(Date.now() + 10 * 86400000).toISOString(),
-          status: 'active',
-          created_at: new Date().toISOString()
-        };
+        if (!existingTask) {
+          const rate = ordersStore.rates.find(
+            r => r.platform.toLowerCase() === order.platform.toLowerCase() &&
+                 r.task_type.toLowerCase() === order.task_type.toLowerCase()
+          );
+          const freelancerReward = rate ? Number(rate.freelancer_reward) : 1.00;
 
-        tasksStore.tasks.unshift(newMarketplaceTask);
+          const dbTaskRow = {
+            id: uuidv4(),
+            task_code: 'TSK-' + Math.floor(100000 + Math.random() * 900000),
+            order_id: order.id,
+            creator_id: order.buyer_id,
+            creator_type: 'buyer',
+            platform: order.platform,
+            task_type: order.task_type,
+            title: `${order.platform.toUpperCase()} - ${order.task_type}`,
+            target_link: order.target_link,
+            reward_per_task: freelancerReward,
+            total_quantity: order.quantity,
+            claimed_quantity: 0,
+            completed_quantity: 0,
+            proof_type: 'screenshot',
+            proof_instructions: 'Complete the requested social action on the target link and upload screenshot proof showing your account active.',
+            deadline: new Date(Date.now() + 10 * 86400000).toISOString(),
+            status: 'active',
+            created_at: new Date().toISOString()
+          };
+
+          const { error: taskInsErr } = await supabase.from(DB_TABLES.PROMOTION_TASKS).insert([dbTaskRow]);
+          if (taskInsErr) {
+            console.error('[DB promotion_tasks insert error]', taskInsErr.message);
+          } else {
+            tasksStore.tasks.unshift({ ...dbTaskRow, image_url: order.image_url || '' });
+          }
+        }
       }
 
       adminStore.auditLogs.unshift({
@@ -238,7 +321,17 @@ export const verifyPayment = async (req, res, next) => {
     } else if (action === 'reject') {
       payment.status = 'rejected';
       payment.admin_notes = admin_notes || 'Invalid transaction ID or payment not received.';
-      if (order) order.status = 'cancelled';
+      await supabase
+        .from(DB_TABLES.ORDER_PAYMENTS)
+        .update({ status: 'rejected', admin_notes: payment.admin_notes })
+        .eq('id', paymentId);
+      if (order) {
+        order.status = 'cancelled';
+        await supabase
+          .from(DB_TABLES.BUYER_ORDERS)
+          .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+          .eq('id', order.id);
+      }
 
       adminStore.auditLogs.unshift({
         id: uuidv4(),
@@ -265,160 +358,69 @@ export const verifyPayment = async (req, res, next) => {
 };
 
 /**
- * Get All Freelancer Task Proofs for Verification
+ * Get All Freelancer Task Proofs for Verification (Primary Supabase DB)
  */
-export const getAllProofs = (req, res) => {
-  return res.status(200).json({
-    success: true,
-    proofs: tasksStore.proofs
-  });
+export const getAllProofs = async (req, res, next) => {
+  try {
+    const { data: dbProofs, error: pErr } = await supabase
+      .from(DB_TABLES.TASK_PROOFS)
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    const { data: dbTasks } = await supabase
+      .from(DB_TABLES.PROMOTION_TASKS)
+      .select('id, task_code, order_id, title, reward_per_task');
+
+    const { data: dbOrders } = await supabase
+      .from(DB_TABLES.BUYER_ORDERS)
+      .select('id, order_code');
+
+    const { data: dbUsers } = await supabase
+      .from(DB_TABLES.USERS)
+      .select('id, username');
+
+    const rawProofs = !pErr && dbProofs ? dbProofs : tasksStore.proofs;
+    const enriched = rawProofs.map(p => {
+      const task = (dbTasks || tasksStore.tasks).find(t => t.id === p.task_id);
+      const order = task?.order_id
+        ? (dbOrders || ordersStore.orders).find(o => o.id === task.order_id)
+        : null;
+      const usr = (dbUsers || memoryStore.users).find(u => u.id === p.freelancer_id);
+
+      return {
+        ...p,
+        order_code: p.order_code || order?.order_code || task?.task_code || '',
+        task_title: p.task_title || task?.title || 'Micro Job',
+        freelancer_username: p.freelancer_username || usr?.username || 'Freelancer',
+        reward_amount: p.reward_amount || task?.reward_per_task || 0
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      proofs: enriched
+    });
+  } catch (err) {
+    next(err);
+  }
 };
 
 /**
- * Verify Task Proof (Approve or Reject Freelancer Submission)
+ * Verify Task Proof (Admin Approve, Reject, or Undo/Redo)
  */
 export const verifyProof = async (req, res, next) => {
   try {
     const { proofId } = req.params;
-    const { action, feedback } = req.body; // 'approve' | 'reject'
-
-    const proof = tasksStore.proofs.find(p => p.id === proofId);
-    if (!proof) {
-      return res.status(404).json({ success: false, message: 'Proof record not found.' });
-    }
-
-    if (proof.status !== 'pending') {
-      return res.status(400).json({
-        success: false,
-        message: `This proof has already been ${proof.status}.`
-      });
-    }
-
-    const freelancerId = proof.freelancer_id;
-    const reward = Number(proof.reward_amount || 0);
-    const wallet = memoryStore.wallets[freelancerId];
-    const task = tasksStore.tasks.find(t => t.id === proof.task_id);
-    const assignment = tasksStore.assignments.find(a => a.id === proof.assignment_id);
-
-    if (action === 'approve') {
-      proof.status = 'approved';
-      proof.admin_feedback = feedback || 'Proof verified successfully.';
-      if (assignment) assignment.status = 'approved';
-
-      if (wallet) {
-        // Move from pending to available & withdrawable
-        wallet.pending_balance = Math.max(0, Number((Number(wallet.pending_balance || 0) - reward).toFixed(2)));
-        const beforeAvailable = Number(wallet.available_balance || 0);
-        wallet.available_balance = Number((beforeAvailable + reward).toFixed(2));
-        wallet.withdrawable_balance = Number(((Number(wallet.withdrawable_balance || 0)) + reward).toFixed(2));
-
-        // Immutable Ledger Entry
-        const ledgerTx = {
-          id: uuidv4(),
-          wallet_id: wallet.id || uuidv4(),
-          user_id: freelancerId,
-          transaction_type: 'credit',
-          balance_type: 'withdrawable',
-          amount: reward,
-          fee: 0.00,
-          balance_before: beforeAvailable,
-          balance_after: wallet.available_balance,
-          reference_type: 'task_reward',
-          reference_id: proof.task_id,
-          idempotency_key: `REWARD-${proof.id}`,
-          description: `Earned ৳${reward.toFixed(2)} for completed task: ${proof.task_title}`,
-          created_at: new Date().toISOString()
-        };
-        walletStore.transactions.unshift(ledgerTx);
-      }
-
-      // Update Task completed count
-      if (task) {
-        task.completed_quantity = (task.completed_quantity || 0) + 1;
-        if (task.completed_quantity >= task.total_quantity) {
-          task.status = 'completed';
-          if (task.image_url) {
-            await deleteFromB2(task.image_url);
-            task.image_url = '';
-          }
-        }
-      }
-
-      // Update Buyer Order completed count if linked
-      if (task && task.order_id) {
-        const order = ordersStore.orders.find(o => o.id === task.order_id);
-        if (order) {
-          order.completed_quantity = (order.completed_quantity || 0) + 1;
-          order.remaining_quantity = Math.max(0, order.quantity - order.completed_quantity);
-          if (order.completed_quantity >= order.quantity) {
-            order.status = 'completed';
-          }
-        }
-      }
-
-      // Update Freelancer Profile
-      if (memoryStore.profiles[freelancerId]) {
-        const prof = memoryStore.profiles[freelancerId];
-        prof.completed_tasks_count = (prof.completed_tasks_count || 0) + 1;
-        prof.pending_tasks_count = Math.max(0, (prof.pending_tasks_count || 1) - 1);
-        prof.total_earned = Number((Number(prof.total_earned || 0) + reward).toFixed(2));
-      }
-
-      // Auto-clear all temporary proof data & B2 screenshot after single-click approval
-      if (proof.proof_screenshot_url) {
-        await deleteFromB2(proof.proof_screenshot_url);
-      }
-      const clearedProofId = proof.id;
-      const clearedFreelancer = proof.freelancer_username;
-      const proofIndex = tasksStore.proofs.findIndex(p => p.id === proofId);
-      if (proofIndex !== -1) {
-        tasksStore.proofs.splice(proofIndex, 1);
-      }
-
-      adminStore.auditLogs.unshift({
-        id: uuidv4(),
-        table_name: 'task_proofs',
-        record_id: clearedProofId,
-        action: 'PROOF_APPROVE_AND_CLEAR',
-        admin_username: req.user.username,
-        details: `Approved proof for ${clearedFreelancer}. Credited ৳${reward} to withdrawable balance and auto-cleared proof data.`,
-        ip_address: req.ip || '127.0.0.1',
-        created_at: new Date().toISOString()
-      });
-
-      return res.status(200).json({
-        success: true,
-        cleared: true,
-        message: `Proof approved! ৳${reward.toFixed(2)} released to freelancer wallet and submission data cleared.`,
-        proofId: clearedProofId
-      });
-    } else if (action === 'reject') {
-      proof.status = 'rejected';
-      proof.admin_feedback = feedback || 'Proof does not fulfill task requirements.';
-      if (assignment) assignment.status = 'rejected';
-
-      if (wallet) {
-        wallet.pending_balance = Math.max(0, Number((Number(wallet.pending_balance || 0) - reward).toFixed(2)));
-      }
-
-      if (memoryStore.profiles[freelancerId]) {
-        memoryStore.profiles[freelancerId].pending_tasks_count = 
-          Math.max(0, (memoryStore.profiles[freelancerId].pending_tasks_count || 1) - 1);
-      }
-
-      // Release claimed quantity back to task slot
-      if (task) {
-        task.claimed_quantity = Math.max(0, (task.claimed_quantity || 1) - 1);
-      }
-
-      return res.status(200).json({
-        success: true,
-        message: 'Proof rejected.',
-        proof
-      });
-    }
-
-    return res.status(400).json({ success: false, message: 'Invalid action.' });
+    const { action, feedback } = req.body; // 'approve' | 'reject' | 'undo'
+    const result = await processProofDecision({
+      proofId,
+      action,
+      feedback,
+      actorUser: req.user,
+      isBuyer: false,
+      ip: req.ip || '127.0.0.1'
+    });
+    return res.status(result.status).json(result.body);
   } catch (err) {
     next(err);
   }
@@ -876,30 +878,54 @@ export const adjustUserBalance = (req, res) => {
 };
 
 /**
- * Get All Buyer Orders & Marketplace Tasks for Monitoring & Moderation
+ * Get All Buyer Orders & Marketplace Tasks for Monitoring & Moderation (DB + Memory)
  */
-export const getOrdersAndTasks = (req, res) => {
-  const enrichedOrders = ordersStore.orders.map(o => {
-    const buyer = memoryStore.users.find(u => u.id === o.buyer_id);
-    return {
-      ...o,
-      buyer_username: buyer ? buyer.username : 'Unknown'
-    };
-  });
+export const getOrdersAndTasks = async (req, res, next) => {
+  try {
+    const { data: dbOrders, error: oErr } = await supabase
+      .from(DB_TABLES.BUYER_ORDERS)
+      .select('*')
+      .order('created_at', { ascending: false });
 
-  const enrichedTasks = tasksStore.tasks.map(t => {
-    const creator = memoryStore.users.find(u => u.id === t.creator_id);
-    return {
-      ...t,
-      creator_username: creator ? creator.username : 'System'
-    };
-  });
+    const { data: dbTasks, error: tErr } = await supabase
+      .from(DB_TABLES.PROMOTION_TASKS)
+      .select('*')
+      .order('created_at', { ascending: false });
 
-  return res.status(200).json({
-    success: true,
-    orders: enrichedOrders,
-    tasks: enrichedTasks
-  });
+    const { data: dbUsers } = await supabase
+      .from(DB_TABLES.USERS)
+      .select('id, username');
+
+    const userLookup = (dbUsers && dbUsers.length > 0) ? dbUsers : memoryStore.users;
+
+    const rawOrders = !oErr && dbOrders ? dbOrders : ordersStore.orders;
+    const enrichedOrders = rawOrders.map(o => {
+      const buyer = userLookup.find(u => u.id === o.buyer_id);
+      return {
+        ...o,
+        buyer_username: buyer ? buyer.username : 'Unknown'
+      };
+    });
+
+    const rawTasks = !tErr && dbTasks && dbTasks.length > 0 ? dbTasks : tasksStore.tasks;
+    const enrichedTasks = rawTasks.map(t => {
+      const creator = userLookup.find(u => u.id === t.creator_id);
+      const linkedOrder = t.order_id ? rawOrders.find(o => o.id === t.order_id) : null;
+      return {
+        ...t,
+        order_code: linkedOrder?.order_code || t.task_code,
+        creator_username: creator ? creator.username : 'System'
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      orders: enrichedOrders,
+      tasks: enrichedTasks
+    });
+  } catch (err) {
+    next(err);
+  }
 };
 
 /**
