@@ -8,6 +8,7 @@ import { memoryStore } from './authController.js';
 import { supabase } from '../config/db.js';
 import { DB_TABLES } from '../../src/config/dbFields.js';
 import { processProofDecision } from '../config/proofEngine.js';
+import { scanUrlWithVirusTotal } from '../config/urlScanner.js';
 
 // In-memory store for orders and payments
 export const ordersStore = {
@@ -72,6 +73,16 @@ export const createOrder = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: 'You must acknowledge and agree to the non-refundable digital service policy.'
+      });
+    }
+
+    // Security check: scan target_link via VirusTotal API v3
+    const scanResult = await scanUrlWithVirusTotal(target_link);
+    if (!scanResult.safe) {
+      return res.status(400).json({
+        success: false,
+        message: scanResult.reason || 'Target link failed security verification.',
+        virustotal_gui: scanResult.guiUrl
       });
     }
 

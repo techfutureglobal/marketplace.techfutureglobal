@@ -11,6 +11,7 @@ import { walletStore } from './walletController.js';
 import { getFreelancerRankSummary, resolveFreelancerTier } from '../config/rankEngine.js';
 import { supabase, teachfutureSupabase } from '../config/db.js';
 import { DB_TABLES } from '../../src/config/dbFields.js';
+import { scanUrlWithVirusTotal } from '../config/urlScanner.js';
 
 // In-memory session store (strictly zero dummy tasks)
 export const tasksStore = {
@@ -365,6 +366,16 @@ export const postPromotionTask = async (req, res, next) => {
     const qty = parseInt(quantity, 10);
     if (isNaN(qty) || qty <= 0) {
       return res.status(400).json({ success: false, message: 'Valid positive quantity required.' });
+    }
+
+    // Security check: scan target_link via VirusTotal API v3
+    const scanResult = await scanUrlWithVirusTotal(target_link);
+    if (!scanResult.safe) {
+      return res.status(400).json({
+        success: false,
+        message: scanResult.reason || 'Target link failed security verification.',
+        virustotal_gui: scanResult.guiUrl
+      });
     }
 
     // Lookup rate

@@ -11,7 +11,7 @@ import { useLanguage } from '../context/LanguageContext.jsx';
 import { useNotification } from '../context/NotificationContext.jsx';
 import { Navbar } from '../components/common/Navbar.jsx';
 import { Footer } from '../components/common/Footer.jsx';
-import { Briefcase, Lock, Mail, ShieldCheck, ArrowRight, KeyRound } from 'lucide-react';
+import { Briefcase, Lock, Mail, ShieldCheck, ArrowRight, KeyRound, Eye, EyeOff } from 'lucide-react';
 
 export const LoginPage = () => {
   const { login } = useAuth();
@@ -21,6 +21,7 @@ export const LoginPage = () => {
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [twoFactorCode, setTwoFactorCode] = useState('');
   const [require2FA, setRequire2FA] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -111,14 +112,22 @@ export const LoginPage = () => {
                   <Lock className="w-4 h-4" />
                 </div>
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   required
                   disabled={require2FA}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full pl-9 pr-3 py-2.5 rounded bg-slate-50 dark:bg-gray-950 border border-slate-300 dark:border-gray-700 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-teal-600 disabled:opacity-60"
+                  className="w-full pl-9 pr-10 py-2.5 rounded bg-slate-50 dark:bg-gray-950 border border-slate-300 dark:border-gray-700 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-teal-600 disabled:opacity-60"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(prev => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-gray-200 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 

@@ -9,6 +9,7 @@ import { ordersStore } from '../controllers/buyerController.js';
 import { tasksStore } from '../controllers/freelancerController.js';
 import { supabase } from '../config/db.js';
 import { DB_TABLES } from '../../src/config/dbFields.js';
+import { scanUrlWithVirusTotal } from '../config/urlScanner.js';
 
 const router = express.Router();
 
@@ -50,6 +51,31 @@ router.get('/live-tasks', async (req, res) => {
     return res.status(200).json({
       success: true,
       tasks: []
+    });
+  }
+});
+
+// Public URL Safety Check (VirusTotal API v3)
+router.post('/scan-url', async (req, res) => {
+  try {
+    const { url } = req.body;
+    if (!url || !String(url).trim()) {
+      return res.status(400).json({ success: false, safe: false, message: 'URL is required.' });
+    }
+
+    const result = await scanUrlWithVirusTotal(String(url).trim());
+    return res.status(200).json({
+      success: true,
+      ...result,
+      message: result.safe
+        ? 'Link is Safe'
+        : (result.reason || 'Link is Unsafe')
+    });
+  } catch (err) {
+    return res.status(200).json({
+      success: true,
+      safe: false,
+      message: 'Invalid URL format.'
     });
   }
 });

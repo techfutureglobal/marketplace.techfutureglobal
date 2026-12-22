@@ -7,7 +7,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api.js';
 import { useNotification } from '../../context/NotificationContext.jsx';
-import { PlusCircle } from 'lucide-react';
+import { PlusCircle, ShieldCheck, ShieldAlert, Loader2, ExternalLink } from 'lucide-react';
 import { Skeleton } from '../common/Skeleton.jsx';
 
 export const CreateOrderSection = ({ onOrderCreated }) => {
@@ -18,6 +18,7 @@ export const CreateOrderSection = ({ onOrderCreated }) => {
   const [platform, setPlatform] = useState('facebook');
   const [taskType, setTaskType] = useState('');
   const [targetLink, setTargetLink] = useState('');
+  const [urlScanState, setUrlScanState] = useState({ status: 'idle', message: '', guiUrl: '' });
   const [quantity, setQuantity] = useState(50);
   const [notes, setNotes] = useState('');
   const [consent, setConsent] = useState(false);
@@ -46,6 +47,51 @@ export const CreateOrderSection = ({ onOrderCreated }) => {
 
     return () => { isMounted = false; };
   }, []);
+
+  // Automatically scan pasted/entered targetLink for safety via VirusTotal API v3
+  useEffect(() => {
+    const trimmed = targetLink.trim();
+    if (!trimmed) {
+      setUrlScanState({ status: 'idle', message: '', guiUrl: '' });
+      return;
+    }
+
+    if (!/^https?:\/\/.+\..+/i.test(trimmed)) {
+      setUrlScanState({ status: 'unsafe', message: 'Link is Unsafe / Invalid URL format.', guiUrl: '' });
+      return;
+    }
+
+    setUrlScanState({ status: 'checking', message: 'Checking link safety...', guiUrl: '' });
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.scanUrl(trimmed);
+        if (cancelled) return;
+        if (res.safe) {
+          setUrlScanState({
+            status: 'safe',
+            message: 'Link is Safe',
+            guiUrl: res.guiUrl || ''
+          });
+        } else {
+          setUrlScanState({
+            status: 'unsafe',
+            message: res.message || 'Link is Unsafe / Malicious',
+            guiUrl: res.guiUrl || ''
+          });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setUrlScanState({ status: 'idle', message: '', guiUrl: '' });
+        }
+      }
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [targetLink]);
 
   const handlePlatformChange = (p) => {
     setPlatform(p);
@@ -191,6 +237,29 @@ export const CreateOrderSection = ({ onOrderCreated }) => {
           <p className="mt-1 text-[11px] text-slate-500 dark:text-gray-400">
             Ensure your post, video, or profile is set to public so freelancers can complete and submit proof.
           </p>
+
+          {urlScanState.status === 'checking' && (
+            <div className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-gray-300">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700 dark:text-teal-400" />
+              <span>{urlScanState.message}</span>
+            </div>
+          )}
+          {urlScanState.status === 'safe' && (
+            <div className="mt-2 flex items-center justify-between gap-2 px-3 py-1.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 flex-shrink-0" />
+                <span>{urlScanState.message}</span>
+              </span>
+            </div>
+          )}
+          {urlScanState.status === 'unsafe' && (
+            <div className="mt-2 flex items-center justify-between gap-2 px-3 py-1.5 rounded bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-bold text-rose-700 dark:text-rose-400">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldAlert className="w-4 h-4 flex-shrink-0" />
+                <span>{urlScanState.message}</span>
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Quantity */}
@@ -255,7 +324,7 @@ export const CreateOrderSection = ({ onOrderCreated }) => {
 
         <button
           type="submit"
-          disabled={isSubmitting || !consent}
+          disabled={isSubmitting || !consent || urlScanState.status === 'unsafe' || urlScanState.status === 'checking'}
           className="w-full py-3.5 rounded text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <PlusCircle className="w-4 h-4" />

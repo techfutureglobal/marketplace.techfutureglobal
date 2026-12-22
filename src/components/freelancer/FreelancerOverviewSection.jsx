@@ -6,10 +6,13 @@
 // ==============================================================================
 
 import React from 'react';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { Wallet, Clock, CheckCircle, Gift, Award, TrendingUp, ShieldCheck } from 'lucide-react';
 import { PLATFORM_CONFIG } from '../../config/dbConfig.js';
 
 export const FreelancerOverviewSection = ({ wallet = {}, profile = {}, onWithdrawClick, onPostPromoClick }) => {
+  const { user } = useAuth();
+  const displayName = user?.username || 'Freelancer';
   const promoBal = Number(wallet.promotion_balance || 0).toFixed(2);
   const pendingBal = Number(wallet.pending_balance || 0).toFixed(2);
   const availBal = Number(wallet.available_balance || 0).toFixed(2);
@@ -39,6 +42,9 @@ export const FreelancerOverviewSection = ({ wallet = {}, profile = {}, onWithdra
       {/* Header with Title and Quick Action Buttons */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
+          <span className="inline-block text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400 mb-1">
+            Welcome back, {displayName}
+          </span>
           <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
             Freelancer Workspace
           </h2>

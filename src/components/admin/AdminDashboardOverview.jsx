@@ -5,9 +5,12 @@
 // ==============================================================================
 
 import React from 'react';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { Users, ShoppingBag, Clock, CheckCircle, Wallet, ArrowDownRight, ShieldCheck, DollarSign } from 'lucide-react';
 
 export const AdminDashboardOverview = ({ stats = {} }) => {
+  const { user } = useAuth();
+  const displayName = user?.username || 'Admin';
   const cards = [
     {
       title: 'Total Users Registered',
@@ -63,6 +66,9 @@ export const AdminDashboardOverview = ({ stats = {} }) => {
   return (
     <div className="space-y-6">
       <div>
+        <span className="inline-block text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400 mb-1">
+          Welcome back, {displayName}
+        </span>
         <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
           System Administration Hub
         </h2>

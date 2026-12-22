@@ -5,9 +5,12 @@
 // ==============================================================================
 
 import React from 'react';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { ShoppingBag, CheckCircle, Clock, DollarSign, PlusCircle } from 'lucide-react';
 
 export const BuyerOverviewSection = ({ orders = [], onNewOrderClick }) => {
+  const { user } = useAuth();
+  const displayName = user?.username || 'Buyer';
   const totalOrders = orders.length;
   const activeOrders = orders.filter(o => o.status === 'active').length;
   const completedOrders = orders.filter(o => o.status === 'completed').length;
@@ -46,6 +49,9 @@ export const BuyerOverviewSection = ({ orders = [], onNewOrderClick }) => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
+          <span className="inline-block text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400 mb-1">
+            Welcome back, {displayName}
+          </span>
           <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
             Buyer Dashboard
           </h2>

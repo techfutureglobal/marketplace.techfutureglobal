@@ -40,6 +40,11 @@ export const api = {
   getSettings: () => fetch(`${API_BASE}/public/settings`).then(handleResponse),
   getRates: () => fetch(`${API_BASE}/public/rates`).then(handleResponse),
   getLiveTasks: () => fetch(`${API_BASE}/public/live-tasks`).then(handleResponse),
+  scanUrl: (url) => fetch(`${API_BASE}/public/scan-url`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url })
+  }).then(handleResponse),
 
   // Authentication
   registerBuyer: (payload) => fetch(`${API_BASE}/auth/register/buyer`, {
