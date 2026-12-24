@@ -184,7 +184,7 @@ CREATE TABLE IF NOT EXISTS order_payments (
     sender_number VARCHAR(30) NOT NULL,
     transaction_id VARCHAR(100) NOT NULL,
     amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
-    status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'appealed')),
     idempotency_key VARCHAR(100) UNIQUE NOT NULL,
     admin_notes TEXT,
     verified_by UUID REFERENCES users(id),
@@ -254,7 +254,7 @@ CREATE TABLE IF NOT EXISTS task_proofs (
     freelancer_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     proof_text TEXT,
     proof_screenshot_url TEXT,
-    status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'appealed')),
     admin_feedback TEXT,
     reviewed_by UUID REFERENCES users(id),
     reviewed_at TIMESTAMPTZ,
@@ -442,6 +442,22 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 
 -- ------------------------------------------------------------------------------
+-- 23. BUYER PASSWORD RESET OTPS (2-Minute Expiry, Email Preserved After Expiry)
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS password_reset_otps (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_email VARCHAR(255) UNIQUE NOT NULL,
+    otp_code VARCHAR(10),
+    expires_at TIMESTAMPTZ,
+    request_count INT DEFAULT 1,
+    last_sent_at TIMESTAMPTZ DEFAULT NOW(),
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_password_reset_otps_email ON password_reset_otps(user_email);
+
+-- ------------------------------------------------------------------------------
 -- 23. ROW LEVEL SECURITY (RLS) POLICIES
 -- ------------------------------------------------------------------------------
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
@@ -451,6 +467,27 @@ ALTER TABLE buyer_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE order_payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE promotion_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE task_assignments ENABLE ROW LEVEL SECURITY;
+
+-- ==============================================================================
+-- 24. FREELANCER JOB HISTORY (Tracks which freelancer completed which job)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS freelancer_job_history (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  freelancer_id UUID REFERENCES users(id) ON DELETE CASCADE NOT NULL,
+  job_id UUID REFERENCES promotion_tasks(id) ON DELETE CASCADE NOT NULL,
+  assignment_id UUID REFERENCES task_assignments(id) ON DELETE SET NULL,
+  status VARCHAR(50) DEFAULT 'submitted',
+  completed_at TIMESTAMPTZ DEFAULT NOW(),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(freelancer_id, job_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_freelancer_job_history_freelancer ON freelancer_job_history(freelancer_id);
+CREATE INDEX IF NOT EXISTS idx_freelancer_job_history_job ON freelancer_job_history(job_id);
+
+GRANT ALL ON TABLE password_reset_otps TO service_role;
+GRANT ALL ON TABLE freelancer_job_history TO service_role;
+
 ALTER TABLE task_proofs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE withdrawals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE support_tickets ENABLE ROW LEVEL SECURITY;
@@ -467,3 +504,14 @@ GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
 GRANT SELECT ON platform_rates, payment_methods, promotion_tasks, website_settings TO anon, authenticated;
+
+-- Enable Supabase Realtime for live notifications and transaction tables
+ALTER PUBLICATION supabase_realtime ADD TABLE
+  notifications,
+  wallets,
+  wallet_transactions,
+  buyer_orders,
+  order_payments,
+  promotion_tasks,
+  task_proofs,
+  freelancer_job_history;

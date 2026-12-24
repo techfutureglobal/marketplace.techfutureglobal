@@ -25,6 +25,8 @@ import { PaymentGatewaySettingsSection } from '../components/admin/PaymentGatewa
 import { DynamicSettingsCMSSection } from '../components/admin/DynamicSettingsCMSSection.jsx';
 import { ReconciliationReportsSection } from '../components/admin/ReconciliationReportsSection.jsx';
 import { AuditLogsSection } from '../components/admin/AuditLogsSection.jsx';
+import { useRealtimeSync } from '../hooks/useRealtimeSync.js';
+import { DB_TABLES } from '../config/dbFields.js';
 
 export const AdminDashboardPage = () => {
   const { user, isAuthenticated, isAdmin, isLoading: authLoading } = useAuth();
@@ -56,6 +58,12 @@ export const AdminDashboardPage = () => {
       fetchOverview();
     }
   }, [isAuthenticated, isAdmin]);
+
+  useRealtimeSync(
+    [DB_TABLES.USERS, DB_TABLES.BUYER_ORDERS, DB_TABLES.ORDER_PAYMENTS, DB_TABLES.PROMOTION_TASKS, DB_TABLES.TASK_PROOFS, DB_TABLES.WITHDRAWALS],
+    fetchOverview,
+    isAuthenticated && isAdmin
+  );
 
   if (authLoading) return null;
 

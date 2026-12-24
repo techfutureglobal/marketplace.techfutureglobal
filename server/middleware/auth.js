@@ -44,6 +44,26 @@ export const authenticate = (req, res, next) => {
 };
 
 /**
+ * Optional JWT verification: attaches req.user when a valid Bearer token is present,
+ * without blocking unauthenticated public visitors.
+ */
+export const optionalAuthenticate = (req, res, next) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.split(' ')[1];
+      const decoded = jwt.verify(token, JWT_SECRET);
+      if (decoded && decoded.status !== 'suspended') {
+        req.user = decoded;
+      }
+    }
+  } catch (err) {
+    // Ignore invalid/expired optional token for public job listing
+  }
+  next();
+};
+
+/**
  * Role-Based Access Control Guard
  * @param {string[]} allowedRoles
  */

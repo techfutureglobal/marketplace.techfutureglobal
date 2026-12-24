@@ -28,7 +28,30 @@ export const DB_TABLES = {
   SUPPORT_TICKETS: 'support_tickets',
   SUPPORT_MESSAGES: 'support_messages',
   NOTIFICATIONS: 'notifications',
-  AUDIT_LOGS: 'audit_logs'
+  AUDIT_LOGS: 'audit_logs',
+  PASSWORD_RESET_OTPS: 'password_reset_otps',
+  FREELANCER_JOB_HISTORY: 'freelancer_job_history'
+};
+
+export const FREELANCER_JOB_HISTORY_FIELDS = {
+  ID: 'id',
+  FREELANCER_ID: 'freelancer_id',
+  JOB_ID: 'job_id',
+  ASSIGNMENT_ID: 'assignment_id',
+  STATUS: 'status',
+  COMPLETED_AT: 'completed_at',
+  CREATED_AT: 'created_at'
+};
+
+export const PASSWORD_RESET_OTPS_FIELDS = {
+  ID: 'id',
+  USER_EMAIL: 'user_email',
+  OTP_CODE: 'otp_code',
+  EXPIRES_AT: 'expires_at',
+  REQUEST_COUNT: 'request_count',
+  LAST_SENT_AT: 'last_sent_at',
+  CREATED_AT: 'created_at',
+  UPDATED_AT: 'updated_at'
 };
 
 export const USERS_FIELDS = {

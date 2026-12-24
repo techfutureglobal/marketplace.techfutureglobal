@@ -126,6 +126,7 @@ export const ProofVerificationSection = () => {
                 let badge = 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300';
                 if (p.status === 'approved') badge = 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300';
                 if (p.status === 'rejected') badge = 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300';
+                if (p.status === 'appealed') badge = 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300';
 
                 return (
                   <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-gray-800/40 transition-colors">
@@ -177,7 +178,7 @@ export const ProofVerificationSection = () => {
                     </td>
 
                     <td className="p-4 text-right">
-                      {p.status === 'pending' ? (
+                      {(p.status === 'pending' || p.status === 'appealed') ? (
                         <div className="inline-flex gap-2">
                           <button
                             type="button"

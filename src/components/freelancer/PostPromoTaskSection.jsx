@@ -8,7 +8,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api.js';
 import { useNotification } from '../../context/NotificationContext.jsx';
-import { Gift, PlusCircle, ArrowRight, Sparkles } from 'lucide-react';
+import { Gift, PlusCircle, ShieldCheck, ShieldAlert, Loader2, ExternalLink } from 'lucide-react';
 
 export const PostPromoTaskSection = ({ promotionBalance = 0, onTaskPosted }) => {
   const { showToast, showAlertModal } = useNotification();
@@ -17,6 +17,7 @@ export const PostPromoTaskSection = ({ promotionBalance = 0, onTaskPosted }) => 
   const [taskType, setTaskType] = useState('');
   const [title, setTitle] = useState('');
   const [targetLink, setTargetLink] = useState('');
+  const [urlScanState, setUrlScanState] = useState({ status: 'idle', message: '', guiUrl: '' });
   const [quantity, setQuantity] = useState(25);
   const [instructions, setInstructions] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -33,6 +34,51 @@ export const PostPromoTaskSection = ({ promotionBalance = 0, onTaskPosted }) => 
       }
     });
   }, []);
+
+  // Automatically scan pasted/entered targetLink for safety via VirusTotal API v3
+  useEffect(() => {
+    const trimmed = targetLink.trim();
+    if (!trimmed) {
+      setUrlScanState({ status: 'idle', message: '', guiUrl: '' });
+      return;
+    }
+
+    if (!/^https?:\/\/.+\..+/i.test(trimmed)) {
+      setUrlScanState({ status: 'unsafe', message: 'Link is Unsafe / Invalid URL format.', guiUrl: '' });
+      return;
+    }
+
+    setUrlScanState({ status: 'checking', message: 'Checking link safety...', guiUrl: '' });
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.scanUrl(trimmed);
+        if (cancelled) return;
+        if (res.safe) {
+          setUrlScanState({
+            status: 'safe',
+            message: 'Link is Safe',
+            guiUrl: res.guiUrl || ''
+          });
+        } else {
+          setUrlScanState({
+            status: 'unsafe',
+            message: res.message || 'Link is Unsafe / Malicious',
+            guiUrl: res.guiUrl || ''
+          });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setUrlScanState({ status: 'idle', message: '', guiUrl: '' });
+        }
+      }
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [targetLink]);
 
   const handlePlatformChange = (p) => {
     setPlatform(p);
@@ -183,6 +229,51 @@ export const PostPromoTaskSection = ({ promotionBalance = 0, onTaskPosted }) => 
             placeholder="https://facebook.com/yourpage"
             className="w-full px-3 py-2 rounded bg-slate-50 dark:bg-gray-950 border border-slate-300 dark:border-gray-700 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-teal-600"
           />
+
+          {urlScanState.status === 'checking' && (
+            <div className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-gray-300">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700 dark:text-teal-400" />
+              <span>{urlScanState.message}</span>
+            </div>
+          )}
+          {urlScanState.status === 'safe' && (
+            <div className="mt-2 flex items-center justify-between gap-2 px-3 py-1.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 flex-shrink-0" />
+                <span>{urlScanState.message}</span>
+              </span>
+              {urlScanState.guiUrl && (
+                <a
+                  href={urlScanState.guiUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] underline font-semibold"
+                >
+                  <span>VirusTotal</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+          )}
+          {urlScanState.status === 'unsafe' && (
+            <div className="mt-2 flex items-center justify-between gap-2 px-3 py-1.5 rounded bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-bold text-rose-700 dark:text-rose-400">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldAlert className="w-4 h-4 flex-shrink-0" />
+                <span>{urlScanState.message}</span>
+              </span>
+              {urlScanState.guiUrl && (
+                <a
+                  href={urlScanState.guiUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] underline font-semibold"
+                >
+                  <span>VirusTotal</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
@@ -222,8 +313,8 @@ export const PostPromoTaskSection = ({ promotionBalance = 0, onTaskPosted }) => 
 
         <button
           type="submit"
-          disabled={isSubmitting || totalCost > Number(promotionBalance)}
-          className="w-full py-3 rounded text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
+          disabled={isSubmitting || totalCost > Number(promotionBalance) || urlScanState.status === 'unsafe' || urlScanState.status === 'checking'}
+          className="w-full py-3 rounded text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <PlusCircle className="w-4 h-4" />
           <span>{isSubmitting ? 'Submitting...' : `Spend ৳${totalCost.toFixed(2)} Promo Credit & Publish`}</span>

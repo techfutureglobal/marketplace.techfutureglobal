@@ -120,8 +120,8 @@ export const CreateOrderSection = ({ onOrderCreated }) => {
       return;
     }
 
-    if (quantity < (activeRate?.min_quantity || 10) || quantity > (activeRate?.max_quantity || 50000)) {
-      showToast(`Quantity must be between ${activeRate?.min_quantity || 10} and ${activeRate?.max_quantity || 50000}.`, 'warning');
+    if (quantity < 10) {
+      showToast('Quantity must be at least 10.', 'warning');
       return;
     }
 
@@ -270,14 +270,13 @@ export const CreateOrderSection = ({ onOrderCreated }) => {
                 Quantity *
               </label>
               <span className="text-[11px] text-slate-500 dark:text-gray-400">
-                Min: {activeRate?.min_quantity || 10} • Max: {activeRate?.max_quantity || 10000}
+                Min: 10 • Max: Unlimited
               </span>
             </div>
             <input
               type="number"
-              min={activeRate?.min_quantity || 10}
-              max={activeRate?.max_quantity || 50000}
-              step={10}
+              min={10}
+              step={1}
               value={quantity}
               onChange={(e) => setQuantity(Math.max(1, parseInt(e.target.value || '1', 10)))}
               className="w-full px-3 py-2.5 rounded bg-slate-50 dark:bg-gray-950 border border-slate-300 dark:border-gray-700 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-teal-600"

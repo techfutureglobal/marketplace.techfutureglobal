@@ -8,12 +8,13 @@
 
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from './db.js';
-import { DB_TABLES } from '../../src/config/dbFields.js';
+import { DB_TABLES, FREELANCER_JOB_HISTORY_FIELDS } from '../../src/config/dbFields.js';
 import { memoryStore } from '../controllers/authController.js';
 import { ordersStore } from '../controllers/buyerController.js';
 import { tasksStore } from '../controllers/freelancerController.js';
 import { walletStore } from '../controllers/walletController.js';
 import { adminStore } from '../controllers/adminController.js';
+import { createNotification } from './notificationHelper.js';
 
 /**
  * Process approve / reject / undo on a task proof with full Supabase DB persistence
@@ -95,6 +96,7 @@ export const processProofDecision = async ({ proofId, action, feedback, actorUse
   }
 
   const nowIso = new Date().toISOString();
+  const jobCode = order?.order_code || task?.task_code || String(proof.task_id || proof.id).slice(0, 8);
 
   // --------------------------------------------------------------------------
   // ACTION: APPROVE (from 'pending' or Admin redo from 'rejected')
@@ -126,6 +128,12 @@ export const processProofDecision = async ({ proofId, action, feedback, actorUse
       .from(DB_TABLES.TASK_ASSIGNMENTS)
       .update({ status: 'approved' })
       .eq('id', proof.assignment_id);
+
+    await supabase
+      .from(DB_TABLES.FREELANCER_JOB_HISTORY)
+      .update({ [FREELANCER_JOB_HISTORY_FIELDS.STATUS]: 'approved' })
+      .eq(FREELANCER_JOB_HISTORY_FIELDS.FREELANCER_ID, freelancerId)
+      .eq(FREELANCER_JOB_HISTORY_FIELDS.JOB_ID, proof.task_id);
 
     proof.status = 'approved';
     if (assignment) assignment.status = 'approved';
@@ -218,6 +226,24 @@ export const processProofDecision = async ({ proofId, action, feedback, actorUse
       created_at: nowIso
     });
 
+    await createNotification({
+      userId: freelancerId,
+      title: `Task Proof Approved [Job ID: #${jobCode}]`,
+      message: `[Job ID: #${jobCode}] Your proof for "${taskTitle}" was approved (${isBuyer ? 'by Buyer' : 'by Admin'}). ৳${reward.toFixed(2)} has been added to your Available Balance.`,
+      link: '/freelancer',
+      type: 'proof_approved'
+    });
+
+    if (!isBuyer && task?.creator_id && task.creator_id !== freelancerId) {
+      await createNotification({
+        userId: task.creator_id,
+        title: `Admin Approved Proof [Job ID: #${jobCode}]`,
+        message: `[Job ID: #${jobCode}] Admin approved a freelancer proof for "${taskTitle}" (৳${reward.toFixed(2)}).`,
+        link: '/buyer',
+        type: 'proof_approved'
+      });
+    }
+
     return {
       status: 200,
       body: {
@@ -229,12 +255,15 @@ export const processProofDecision = async ({ proofId, action, feedback, actorUse
   }
 
   // --------------------------------------------------------------------------
-  // ACTION: REJECT (from 'pending')
+  // ACTION: REJECT (from 'pending', or Admin rejecting an 'appealed' proof)
   // --------------------------------------------------------------------------
   if (action === 'reject') {
-    if (proof.status !== 'pending') {
+    const canReject = proof.status === 'pending' || (!isBuyer && proof.status === 'appealed');
+    if (!canReject) {
       return { status: 400, body: { success: false, message: `This proof is already ${proof.status}.` } };
     }
+
+    const wasPending = proof.status === 'pending';
 
     await supabase
       .from(DB_TABLES.TASK_PROOFS)
@@ -250,16 +279,60 @@ export const processProofDecision = async ({ proofId, action, feedback, actorUse
       .update({ status: 'rejected' })
       .eq('id', proof.assignment_id);
 
+    await supabase
+      .from(DB_TABLES.FREELANCER_JOB_HISTORY)
+      .update({ [FREELANCER_JOB_HISTORY_FIELDS.STATUS]: 'rejected' })
+      .eq(FREELANCER_JOB_HISTORY_FIELDS.FREELANCER_ID, freelancerId)
+      .eq(FREELANCER_JOB_HISTORY_FIELDS.JOB_ID, proof.task_id);
+
     proof.status = 'rejected';
     if (assignment) assignment.status = 'rejected';
 
-    if (wallet) {
-      const newPending = Math.max(0, Number((Number(wallet.pending_balance || 0) - reward).toFixed(2)));
+    if (wallet && wasPending) {
+      const beforePending = Number(wallet.pending_balance || 0);
+      const newPending = Math.max(0, Number((beforePending - reward).toFixed(2)));
       wallet.pending_balance = newPending;
       await supabase
         .from(DB_TABLES.WALLETS)
         .update({ pending_balance: newPending, updated_at: nowIso })
         .eq('user_id', freelancerId);
+
+      const rejectTx = {
+        id: uuidv4(),
+        wallet_id: wallet.id,
+        user_id: freelancerId,
+        transaction_type: 'debit',
+        balance_type: 'pending',
+        amount: reward,
+        fee: 0.00,
+        balance_before: beforePending,
+        balance_after: newPending,
+        reference_type: 'task_rejected',
+        reference_id: proof.task_id,
+        idempotency_key: `REJECT-${proof.id}-${Date.now()}`,
+        description: `Removed ৳${reward.toFixed(2)} from Pending Balance due to rejected proof: ${taskTitle}`,
+        created_at: nowIso
+      };
+      walletStore.transactions.unshift(rejectTx);
+      await supabase.from(DB_TABLES.WALLET_TRANSACTIONS).insert([rejectTx]);
+    }
+
+    await createNotification({
+      userId: freelancerId,
+      title: `Task Proof Rejected [Job ID: #${jobCode}]`,
+      message: `[Job ID: #${jobCode}] Your proof for "${taskTitle}" was rejected (${isBuyer ? 'by Buyer' : 'by Admin'}). ৳${reward.toFixed(2)} was removed from Pending Balance. You can submit an Appeal from My Daily Tasks.`,
+      link: '/freelancer',
+      type: 'proof_rejected'
+    });
+
+    if (!isBuyer && task?.creator_id && task.creator_id !== freelancerId) {
+      await createNotification({
+        userId: task.creator_id,
+        title: `Admin Rejected Proof [Job ID: #${jobCode}]`,
+        message: `[Job ID: #${jobCode}] Admin rejected a freelancer proof for "${taskTitle}".`,
+        link: '/buyer',
+        type: 'proof_rejected'
+      });
     }
 
     adminStore.auditLogs.unshift({

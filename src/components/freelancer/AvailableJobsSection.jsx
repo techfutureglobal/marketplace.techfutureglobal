@@ -13,9 +13,13 @@ import { ExternalLink, Check, Clock, AlertCircle } from 'lucide-react';
 export const AvailableJobsSection = ({ jobs = [], isLoading = false, onClaimJob, onSubmitProofClick }) => {
   const [platformFilter, setPlatformFilter] = useState('all');
 
+  const visibleJobs = jobs.filter(
+    j => !['submitted', 'approved', 'rejected'].includes(j.user_status)
+  );
+
   const filteredJobs = platformFilter === 'all'
-    ? jobs
-    : jobs.filter(j => j.platform.toLowerCase() === platformFilter.toLowerCase());
+    ? visibleJobs
+    : visibleJobs.filter(j => j.platform.toLowerCase() === platformFilter.toLowerCase());
 
   return (
     <div className="space-y-6">
@@ -135,13 +139,18 @@ export const AvailableJobsSection = ({ jobs = [], isLoading = false, onClaimJob,
                       <Clock className="w-3.5 h-3.5" /> In Review
                     </span>
                   ) : isClaimed ? (
-                    <button
-                      type="button"
-                      onClick={() => onSubmitProofClick(job)}
-                      className="px-3.5 py-1.5 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded shadow-sm"
-                    >
-                      Submit Proof
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <span className="px-2.5 py-1 text-xs font-bold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950 border border-sky-200 dark:border-sky-800 rounded flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5" /> Claimed
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onSubmitProofClick(job)}
+                        className="px-3.5 py-1.5 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded shadow-sm transition-colors"
+                      >
+                        Submit Proof
+                      </button>
+                    </div>
                   ) : (
                     <button
                       type="button"

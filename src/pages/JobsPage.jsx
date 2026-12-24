@@ -18,6 +18,8 @@ import { CardSkeleton } from '../components/common/Skeleton.jsx';
 import { EmptyState } from '../components/common/EmptyState.jsx';
 import { TaskSubmissionModal } from '../components/freelancer/TaskSubmissionModal.jsx';
 import { Search, ExternalLink, Check, Clock, X, Filter } from 'lucide-react';
+import { useRealtimeSync } from '../hooks/useRealtimeSync.js';
+import { DB_TABLES } from '../config/dbFields.js';
 
 // Marketplace categories matching Navbar Tier 3 and Landing Page LiveTasksSection
 const MARKETPLACE_CATEGORIES = [
@@ -101,21 +103,27 @@ export const JobsPage = () => {
     }
   }, [searchParams]);
 
-  const fetchJobs = async () => {
-    setIsLoading(true);
+  const fetchJobs = async (silent = false) => {
+    if (!silent) setIsLoading(true);
     try {
       const res = await api.getAvailableJobs(platform);
       if (res.success) setJobs(res.jobs || []);
     } catch (err) {
       setJobs([]);
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   };
 
   useEffect(() => {
     fetchJobs();
   }, [platform]);
+
+  useRealtimeSync(
+    [DB_TABLES.PROMOTION_TASKS, DB_TABLES.TASK_ASSIGNMENTS],
+    () => fetchJobs(true),
+    true
+  );
 
   // Handle category pill clicks
   const handleCategorySelect = (catId) => {

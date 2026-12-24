@@ -15,6 +15,8 @@ import { api } from '../../services/api.js';
 import { CardSkeleton } from '../common/Skeleton.jsx';
 import { EmptyState } from '../common/EmptyState.jsx';
 import { ArrowRight, ChevronRight, CheckCircle2, Clock, ExternalLink } from 'lucide-react';
+import { useRealtimeSync } from '../../hooks/useRealtimeSync.js';
+import { DB_TABLES } from '../../config/dbFields.js';
 
 // Category filter pills matching the reference mockup
 const CATEGORIES = [
@@ -87,23 +89,27 @@ export const LiveTasksSection = () => {
     window.dispatchEvent(new CustomEvent('marketplace-category-change', { detail: catLabel }));
   };
 
-  useEffect(() => {
-    let isMounted = true;
+  const fetchLiveTasks = (silent = false) => {
+    if (!silent) setIsLoading(true);
     api.getLiveTasks()
       .then(res => {
-        if (isMounted && res.success) {
+        if (res.success) {
           setTasks(res.tasks || []);
         }
       })
       .catch(() => {
-        if (isMounted) setTasks([]);
+        if (!silent) setTasks([]);
       })
       .finally(() => {
-        if (isMounted) setIsLoading(false);
+        if (!silent) setIsLoading(false);
       });
+  };
 
-    return () => { isMounted = false; };
+  useEffect(() => {
+    fetchLiveTasks(false);
   }, []);
+
+  useRealtimeSync([DB_TABLES.PROMOTION_TASKS], () => fetchLiveTasks(true), true);
 
   // Scroll categories container to the right
   const handleScrollRight = () => {

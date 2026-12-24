@@ -16,6 +16,8 @@ import { OrderListSection } from '../components/buyer/OrderListSection.jsx';
 import { BuyerPaymentHistorySection } from '../components/buyer/BuyerPaymentHistorySection.jsx';
 import { BuyerProofReviewSection } from '../components/buyer/BuyerProofReviewSection.jsx';
 import { PaymentSubmitModal } from '../components/buyer/PaymentSubmitModal.jsx';
+import { useRealtimeSync } from '../hooks/useRealtimeSync.js';
+import { DB_TABLES } from '../config/dbFields.js';
 
 export const BuyerDashboardPage = () => {
   const { user, isAuthenticated, isBuyer, isAdmin, isLoading: authLoading } = useAuth();
@@ -33,8 +35,8 @@ export const BuyerDashboardPage = () => {
     }
   }, [isAuthenticated, isBuyer, isAdmin, authLoading, navigate]);
 
-  const loadData = async () => {
-    setIsLoading(true);
+  const loadData = async (silent = false) => {
+    if (!silent) setIsLoading(true);
     try {
       const [ordersRes, pmRes] = await Promise.all([
         api.getMyOrders(),
@@ -45,7 +47,7 @@ export const BuyerDashboardPage = () => {
     } catch (err) {
       console.warn('[Buyer] Data load failed:', err.message);
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   };
 
@@ -54,6 +56,12 @@ export const BuyerDashboardPage = () => {
       loadData();
     }
   }, [isAuthenticated]);
+
+  useRealtimeSync(
+    [DB_TABLES.BUYER_ORDERS, DB_TABLES.ORDER_PAYMENTS, DB_TABLES.PROMOTION_TASKS, DB_TABLES.TASK_PROOFS],
+    () => loadData(true),
+    isAuthenticated
+  );
 
   const handleOrderCreated = (newOrder) => {
     setOrders(prev => [newOrder, ...prev]);

@@ -9,8 +9,22 @@ import { DB_TABLES, USERS_FIELDS, BUYER_ORDERS_FIELDS, PROMOTION_TASKS_FIELDS, W
 
 const API_BASE = DB_CONFIG.apiBaseUrl;
 
+const getStoredToken = () => {
+  const localToken = localStorage.getItem('microjob_token');
+  if (localToken) {
+    const expiresAt = Number(localStorage.getItem('microjob_token_expires_at') || 0);
+    if (expiresAt && Date.now() > expiresAt) {
+      localStorage.removeItem('microjob_token');
+      localStorage.removeItem('microjob_token_expires_at');
+      return null;
+    }
+    return localToken;
+  }
+  return sessionStorage.getItem('microjob_token');
+};
+
 const getAuthHeaders = () => {
-  const token = localStorage.getItem('microjob_token');
+  const token = getStoredToken();
   return {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {})
@@ -60,6 +74,18 @@ export const api = {
   }).then(handleResponse),
 
   login: (payload) => fetch(`${API_BASE}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  requestForgotPasswordOtp: (email) => fetch(`${API_BASE}/auth/forgot-password/request-otp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email })
+  }).then(handleResponse),
+
+  resetPasswordWithOtp: (payload) => fetch(`${API_BASE}/auth/forgot-password/reset`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
@@ -123,6 +149,26 @@ export const api = {
     method: 'POST',
     headers: getAuthHeaders(),
     body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  appealRejectedProof: (payload) => fetch(`${API_BASE}/freelancer/jobs/appeal`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload)
+  }).then(handleResponse),
+
+  getNotifications: () => fetch(`${API_BASE}/auth/notifications`, {
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  markNotificationRead: (id) => fetch(`${API_BASE}/auth/notifications/${id}/read`, {
+    method: 'PUT',
+    headers: getAuthHeaders()
+  }).then(handleResponse),
+
+  markAllNotificationsRead: () => fetch(`${API_BASE}/auth/notifications/read-all`, {
+    method: 'PUT',
+    headers: getAuthHeaders()
   }).then(handleResponse),
 
   postPromotionTask: (payload) => fetch(`${API_BASE}/freelancer/tasks/post-promo`, {

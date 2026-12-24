@@ -9,6 +9,7 @@ import { supabase } from '../config/db.js';
 import { DB_TABLES } from '../../src/config/dbFields.js';
 import { processProofDecision } from '../config/proofEngine.js';
 import { scanUrlWithVirusTotal } from '../config/urlScanner.js';
+import { notifyAllAdmins } from '../config/notificationHelper.js';
 
 // In-memory store for orders and payments
 export const ordersStore = {
@@ -106,10 +107,10 @@ export const createOrder = async (req, res, next) => {
       });
     }
 
-    if (qty < rate.min_quantity || qty > rate.max_quantity) {
+    if (qty < 10) {
       return res.status(400).json({
         success: false,
-        message: `Quantity for this task must be between ${rate.min_quantity} and ${rate.max_quantity}.`
+        message: 'Quantity for this task must be at least 10.'
       });
     }
 
@@ -150,6 +151,13 @@ export const createOrder = async (req, res, next) => {
     }
 
     ordersStore.orders.unshift({ ...newOrder, image_url: image_url || '' });
+
+    await notifyAllAdmins({
+      title: `New Buyer Job Posted [Job ID: #${orderCode}]`,
+      message: `[Job ID: #${orderCode}] Buyer @${req.user.username} posted a ${platform} (${task_type}) job (Qty: ${qty}, Total: ৳${total_amount.toFixed(2)}).`,
+      link: '/admin',
+      type: 'buyer_order_created'
+    });
 
     // Update buyer profile stats in memory and DB
     if (memoryStore.profiles[buyerId]) {
@@ -262,6 +270,13 @@ export const submitPayment = async (req, res, next) => {
     };
 
     ordersStore.payments.unshift(newPayment);
+
+    await notifyAllAdmins({
+      title: 'New Buyer Payment Submitted',
+      message: `Buyer @${req.user.username} submitted ${payment_method} payment (TrxID: ${transaction_id.trim()}, ৳${Number(amount).toFixed(2)}) for Order #${order.order_code}.`,
+      link: '/admin',
+      type: 'buyer_payment_submitted'
+    });
 
     return res.status(201).json({
       success: true,

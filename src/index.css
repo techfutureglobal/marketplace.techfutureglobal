@@ -104,3 +104,12 @@ dialog::backdrop {
   animation-play-state: paused;
 }
 
+/* Highlight missing or invalid required form fields with a solid red border */
+form.submitted-form :is(input, select, textarea):invalid,
+input:user-invalid,
+select:user-invalid,
+textarea:user-invalid {
+  border-color: #e11d48 !important;
+  box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.18) !important;
+}
+

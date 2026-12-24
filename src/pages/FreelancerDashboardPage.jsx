@@ -4,7 +4,7 @@
 // Modular section-based architecture.
 // ==============================================================================
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api.js';
@@ -18,9 +18,21 @@ import { MyTasksSection } from '../components/freelancer/MyTasksSection.jsx';
 import { PostPromoTaskSection } from '../components/freelancer/PostPromoTaskSection.jsx';
 import { WalletWithdrawSection } from '../components/freelancer/WalletWithdrawSection.jsx';
 import { TotalEarnLeaderboardSection } from '../components/freelancer/TotalEarnLeaderboardSection.jsx';
+import { useRealtimeSync } from '../hooks/useRealtimeSync.js';
+import { DB_TABLES } from '../config/dbFields.js';
 
 export const FreelancerDashboardPage = () => {
   const { user, wallet, profile, isAuthenticated, isFreelancer, isAdmin, refreshProfile, isLoading: authLoading } = useAuth();
+  const tabSectionRef = useRef(null);
+
+  const scrollToTab = (tab) => {
+    setActiveTab(tab);
+    requestAnimationFrame(() => {
+      if (tabSectionRef.current) {
+        tabSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+  };
   const { showToast, showAlertModal } = useNotification();
   const navigate = useNavigate();
 
@@ -35,15 +47,15 @@ export const FreelancerDashboardPage = () => {
     }
   }, [isAuthenticated, isFreelancer, isAdmin, authLoading, navigate]);
 
-  const loadJobs = async () => {
-    setIsLoadingJobs(true);
+  const loadJobs = async (silent = false) => {
+    if (!silent) setIsLoadingJobs(true);
     try {
       const res = await api.getAvailableJobs();
       if (res.success) setJobs(res.jobs || []);
     } catch (err) {
       console.warn('[Jobs] Error loading marketplace jobs:', err.message);
     } finally {
-      setIsLoadingJobs(false);
+      if (!silent) setIsLoadingJobs(false);
     }
   };
 
@@ -52,6 +64,15 @@ export const FreelancerDashboardPage = () => {
       loadJobs();
     }
   }, [isAuthenticated]);
+
+  useRealtimeSync(
+    [DB_TABLES.PROMOTION_TASKS, DB_TABLES.TASK_ASSIGNMENTS, DB_TABLES.TASK_PROOFS, DB_TABLES.WALLETS, DB_TABLES.WITHDRAWALS],
+    () => {
+      loadJobs(true);
+      refreshProfile();
+    },
+    isAuthenticated
+  );
 
   const handleClaimJob = async (taskId) => {
     try {
@@ -92,12 +113,15 @@ export const FreelancerDashboardPage = () => {
         <FreelancerOverviewSection
           wallet={wallet || {}}
           profile={profile || {}}
-          onWithdrawClick={() => setActiveTab('wallet')}
-          onPostPromoClick={() => setActiveTab('promo')}
+          onWithdrawClick={() => scrollToTab('wallet')}
+          onPostPromoClick={() => scrollToTab('promo')}
         />
 
         {/* Dashboard Navigation Tabs */}
-        <div className="flex border-b border-slate-200 dark:border-gray-800 gap-6 text-sm font-semibold overflow-x-auto">
+        <div
+          ref={tabSectionRef}
+          className="scroll-mt-28 flex border-b border-slate-200 dark:border-gray-800 gap-6 text-sm font-semibold overflow-x-auto"
+        >
           <button
             type="button"
             onClick={() => setActiveTab('jobs')}

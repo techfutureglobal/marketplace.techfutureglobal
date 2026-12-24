@@ -5,8 +5,11 @@
 // with custom branded, accessible dialog modals matching theme colors.
 // ==============================================================================
 
-import React, { createContext, useContext, useState, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { AlertCircle, CheckCircle, Info, AlertTriangle, X } from 'lucide-react';
+import { api } from '../services/api.js';
+import { useRealtimeSync } from '../hooks/useRealtimeSync.js';
+import { DB_TABLES } from '../config/dbFields.js';
 
 const NotificationContext = createContext();
 
@@ -24,16 +27,46 @@ export const NotificationProvider = ({ children }) => {
     onCancel: null
   });
 
-  const [notifications, setNotifications] = useState([
-    {
-      id: 'notif-1',
-      title: 'Welcome to MicroJob BD',
-      message: 'Explore active micro jobs or create your first campaign today!',
-      type: 'system',
-      created_at: new Date().toISOString(),
-      is_read: false
+  const [notifications, setNotifications] = useState([]);
+
+  const fetchNotifications = useCallback(async () => {
+    const token = localStorage.getItem('microjob_token') || sessionStorage.getItem('microjob_token');
+    if (!token) {
+      setNotifications([]);
+      return;
     }
-  ]);
+    try {
+      const res = await api.getNotifications();
+      if (res?.success && Array.isArray(res.notifications)) {
+        setNotifications(res.notifications);
+      }
+    } catch (err) {
+      // Keep existing state on transient error
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchNotifications();
+    const interval = setInterval(fetchNotifications, 4000);
+    return () => clearInterval(interval);
+  }, [fetchNotifications]);
+
+  useRealtimeSync(
+    [
+      DB_TABLES.NOTIFICATIONS,
+      DB_TABLES.TASK_PROOFS,
+      DB_TABLES.BUYER_ORDERS,
+      DB_TABLES.ORDER_PAYMENTS,
+      DB_TABLES.PROMOTION_TASKS,
+      DB_TABLES.WALLETS,
+      DB_TABLES.WALLET_TRANSACTIONS
+    ],
+    () => {
+      fetchNotifications();
+    },
+    true,
+    3000
+  );
 
   // Toast Dispatcher
   const showToast = useCallback((message, type = 'info', duration = 4000) => {
@@ -97,10 +130,12 @@ export const NotificationProvider = ({ children }) => {
 
   const markNotificationAsRead = (id) => {
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: true } : n));
+    api.markNotificationRead(id).catch(() => {});
   };
 
   const markAllAsRead = () => {
     setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
+    api.markAllNotificationsRead().catch(() => {});
   };
 
   return (
@@ -110,6 +145,7 @@ export const NotificationProvider = ({ children }) => {
         showAlertModal,
         showConfirmModal,
         notifications,
+        refreshNotifications: fetchNotifications,
         markNotificationAsRead,
         markAllAsRead,
         unreadCount: notifications.filter(n => !n.is_read).length

@@ -14,6 +14,7 @@ import { rankStore, resolveFreelancerTier } from '../config/rankEngine.js';
 import { supabase } from '../config/db.js';
 import { DB_TABLES } from '../../src/config/dbFields.js';
 import { processProofDecision } from '../config/proofEngine.js';
+import { checkAndEscalateOverdueProofs, createNotification, notifyAllFreelancers } from '../config/notificationHelper.js';
 
 export const adminStore = {
   cmsSettings: {
@@ -300,6 +301,21 @@ export const verifyPayment = async (req, res, next) => {
             tasksStore.tasks.unshift({ ...dbTaskRow, image_url: order.image_url || '' });
           }
         }
+
+        await createNotification({
+          userId: order.buyer_id,
+          title: `Job Activated [Job ID: #${order.order_code}]`,
+          message: `[Job ID: #${order.order_code}] Your payment was verified by Admin and your ${order.platform.toUpperCase()} job is now live on the marketplace.`,
+          link: '/buyer',
+          type: 'job_activated'
+        });
+
+        await notifyAllFreelancers({
+          title: `Live Job Available [Job ID: #${order.order_code}]`,
+          message: `[Job ID: #${order.order_code}] ${order.platform.toUpperCase()} - ${order.task_type} is now active and ready to claim!`,
+          link: '/freelancer',
+          type: 'new_job'
+        });
       }
 
       adminStore.auditLogs.unshift({
@@ -380,6 +396,7 @@ export const getAllProofs = async (req, res, next) => {
       .select('id, username');
 
     const rawProofs = !pErr && dbProofs ? dbProofs : tasksStore.proofs;
+    await checkAndEscalateOverdueProofs(dbTasks || tasksStore.tasks, rawProofs);
     const enriched = rawProofs.map(p => {
       const task = (dbTasks || tasksStore.tasks).find(t => t.id === p.task_id);
       const order = task?.order_id
@@ -898,7 +915,11 @@ export const getOrdersAndTasks = async (req, res, next) => {
 
     const userLookup = (dbUsers && dbUsers.length > 0) ? dbUsers : memoryStore.users;
 
-    const rawOrders = !oErr && dbOrders ? dbOrders : ordersStore.orders;
+    const ordersMap = new Map();
+    [...(ordersStore.orders || []), ...(!oErr && dbOrders ? dbOrders : [])].forEach(o => {
+      ordersMap.set(o.id, o);
+    });
+    const rawOrders = Array.from(ordersMap.values());
     const enrichedOrders = rawOrders.map(o => {
       const buyer = userLookup.find(u => u.id === o.buyer_id);
       return {
@@ -907,7 +928,11 @@ export const getOrdersAndTasks = async (req, res, next) => {
       };
     });
 
-    const rawTasks = !tErr && dbTasks && dbTasks.length > 0 ? dbTasks : tasksStore.tasks;
+    const tasksMap = new Map();
+    [...(tasksStore.tasks || []), ...(!tErr && dbTasks ? dbTasks : [])].forEach(t => {
+      tasksMap.set(t.id, t);
+    });
+    const rawTasks = Array.from(tasksMap.values());
     const enrichedTasks = rawTasks.map(t => {
       const creator = userLookup.find(u => u.id === t.creator_id);
       const linkedOrder = t.order_id ? rawOrders.find(o => o.id === t.order_id) : null;
@@ -931,41 +956,77 @@ export const getOrdersAndTasks = async (req, res, next) => {
 /**
  * Moderate Marketplace Task (Approve Pending Promo Task, Pause, Resume, or Cancel)
  */
-export const moderateTask = (req, res) => {
-  const { taskId } = req.params;
-  const { action } = req.body; // 'approve' | 'pause' | 'cancel'
+export const moderateTask = async (req, res, next) => {
+  try {
+    const { taskId } = req.params;
+    const { action } = req.body; // 'approve' | 'pause' | 'cancel'
 
-  const task = tasksStore.tasks.find(t => t.id === taskId);
-  if (!task) {
-    return res.status(404).json({ success: false, message: 'Task not found.' });
+    let task = tasksStore.tasks.find(t => t.id === taskId);
+    if (!task) {
+      const { data: dbTask } = await supabase
+        .from(DB_TABLES.PROMOTION_TASKS)
+        .select('*')
+        .eq('id', taskId)
+        .maybeSingle();
+      if (dbTask) {
+        task = dbTask;
+        tasksStore.tasks.unshift(dbTask);
+      }
+    }
+    if (!task) {
+      return res.status(404).json({ success: false, message: 'Task not found.' });
+    }
+
+    let newStatus = task.status;
+    if (action === 'approve' || action === 'resume') newStatus = 'active';
+    else if (action === 'pause') newStatus = 'paused';
+    else if (action === 'cancel') newStatus = 'cancelled';
+    else {
+      return res.status(400).json({ success: false, message: 'Invalid moderation action.' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const { error: updateErr } = await supabase
+      .from(DB_TABLES.PROMOTION_TASKS)
+      .update({ status: newStatus, updated_at: nowIso })
+      .eq('id', taskId);
+
+    if (updateErr) {
+      console.error('[Moderate Task DB Update Error]', updateErr.message);
+      return res.status(500).json({ success: false, message: 'Unable to update task status in database.' });
+    }
+
+    task.status = newStatus;
+
+    if (task.creator_id && newStatus === 'active') {
+      await createNotification({
+        userId: task.creator_id,
+        title: 'Campaign Approved & Live',
+        message: `Your campaign #${task.task_code} ("${task.title}") has been approved by Admin and is now live on the marketplace.`,
+        link: task.creator_type === 'freelancer_promo' ? '/freelancer' : '/buyer',
+        type: 'campaign_approved'
+      });
+    }
+
+    adminStore.auditLogs.unshift({
+      id: uuidv4(),
+      table_name: 'promotion_tasks',
+      record_id: taskId,
+      action: `TASK_${action.toUpperCase()}`,
+      admin_username: req.user.username,
+      details: `Moderated task #${task.task_code} (${task.title}) -> ${newStatus}.`,
+      ip_address: req.ip || '127.0.0.1',
+      created_at: nowIso
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `Task #${task.task_code} status updated to ${newStatus}.`,
+      task
+    });
+  } catch (err) {
+    next(err);
   }
-
-  let newStatus = task.status;
-  if (action === 'approve' || action === 'resume') newStatus = 'active';
-  else if (action === 'pause') newStatus = 'paused';
-  else if (action === 'cancel') newStatus = 'cancelled';
-  else {
-    return res.status(400).json({ success: false, message: 'Invalid moderation action.' });
-  }
-
-  task.status = newStatus;
-
-  adminStore.auditLogs.unshift({
-    id: uuidv4(),
-    table_name: 'promotion_tasks',
-    record_id: taskId,
-    action: `TASK_${action.toUpperCase()}`,
-    admin_username: req.user.username,
-    details: `Moderated task #${task.task_code} (${task.title}) -> ${newStatus}.`,
-    ip_address: req.ip || '127.0.0.1',
-    created_at: new Date().toISOString()
-  });
-
-  return res.status(200).json({
-    success: true,
-    message: `Task #${task.task_code} status updated to ${newStatus}.`,
-    task
-  });
 };
 
 /**

@@ -10,14 +10,16 @@ import { ordersStore } from './buyerController.js';
 import { walletStore } from './walletController.js';
 import { getFreelancerRankSummary, resolveFreelancerTier } from '../config/rankEngine.js';
 import { supabase, teachfutureSupabase } from '../config/db.js';
-import { DB_TABLES } from '../../src/config/dbFields.js';
+import { DB_TABLES, FREELANCER_JOB_HISTORY_FIELDS } from '../../src/config/dbFields.js';
 import { scanUrlWithVirusTotal } from '../config/urlScanner.js';
+import { createNotification, notifyAllAdmins } from '../config/notificationHelper.js';
 
 // In-memory session store (strictly zero dummy tasks)
 export const tasksStore = {
   tasks: [],
   assignments: [],
-  proofs: []
+  proofs: [],
+  jobHistory: []
 };
 
 /**
@@ -50,36 +52,68 @@ export const getAvailableJobs = async (req, res, next) => {
       .from(DB_TABLES.BUYER_ORDERS)
       .select('id, order_code');
 
-    // Load user assignments from DB if authenticated
-    let userAssignments = [];
+    // Load user job history from DB if authenticated
+    let userHistoryRows = [];
+    const completedJobIds = new Set();
     if (userId) {
-      const { data: dbAssigns } = await supabase
-        .from(DB_TABLES.TASK_ASSIGNMENTS)
-        .select('*')
-        .eq('freelancer_id', userId);
-      userAssignments = dbAssigns || tasksStore.assignments.filter(a => a.freelancer_id === userId);
+      try {
+        const { data: dbHistory, error: hErr } = await supabase
+          .from(DB_TABLES.FREELANCER_JOB_HISTORY)
+          .select('*')
+          .eq(FREELANCER_JOB_HISTORY_FIELDS.FREELANCER_ID, userId);
+        if (!hErr && dbHistory) {
+          userHistoryRows = dbHistory;
+        }
+      } catch (e) {}
+
+      // Merge in-memory history & assignments
+      const histMap = new Map();
+      [
+        ...tasksStore.assignments.filter(a => a.freelancer_id === userId).map(a => ({
+          id: a.id,
+          job_id: a.task_id,
+          status: a.status
+        })),
+        ...tasksStore.jobHistory.filter(h => h.freelancer_id === userId),
+        ...userHistoryRows
+      ].forEach(r => {
+        if (r.job_id) histMap.set(r.job_id, r);
+      });
+      userHistoryRows = Array.from(histMap.values());
+
+      userHistoryRows.forEach(h => {
+        if (['submitted', 'approved', 'rejected', 'appealed'].includes(h.status)) {
+          completedJobIds.add(h.job_id);
+        }
+      });
     }
 
-    // Filter tasks to show user assignment state if authenticated
-    const jobs = activeTasks.map(task => {
-      const userAssignment = userId
-        ? userAssignments.find(a => a.task_id === task.id)
-        : null;
+    // Exclude tasks where the authenticated freelancer already submitted proof
+    const jobs = activeTasks
+      .map(task => {
+        if (userId && completedJobIds.has(task.id)) {
+          return null;
+        }
 
-      const linkedOrder = task.order_id
-        ? (dbOrders || ordersStore.orders).find(o => o.id === task.order_id)
-        : null;
+        const userHistory = userId
+          ? userHistoryRows.find(h => h.job_id === task.id)
+          : null;
 
-      const remainingSlots = Math.max(0, task.total_quantity - task.completed_quantity);
+        const linkedOrder = task.order_id
+          ? (dbOrders || ordersStore.orders).find(o => o.id === task.order_id)
+          : null;
 
-      return {
-        ...task,
-        order_code: linkedOrder?.order_code || task.task_code,
-        remaining_slots: remainingSlots,
-        user_status: userAssignment ? userAssignment.status : 'unclaimed',
-        assignment_id: userAssignment ? userAssignment.id : null
-      };
-    });
+        const remainingSlots = Math.max(0, task.total_quantity - task.completed_quantity);
+
+        return {
+          ...task,
+          order_code: linkedOrder?.order_code || task.task_code,
+          remaining_slots: remainingSlots,
+          user_status: userHistory ? userHistory.status : 'unclaimed',
+          assignment_id: userHistory ? (userHistory.assignment_id || userHistory.id) : null
+        };
+      })
+      .filter(Boolean);
 
     return res.status(200).json({
       success: true,
@@ -132,9 +166,34 @@ export const claimJob = async (req, res, next) => {
       if (dbExisting) existing = dbExisting;
     }
     if (existing) {
+      const alreadyDone = ['submitted', 'approved', 'rejected'].includes(existing.status);
       return res.status(400).json({
         success: false,
-        message: `You have already claimed this task. Current status: ${existing.status}.`
+        message: alreadyDone
+          ? 'You have already submitted proof for this task and cannot perform it again.'
+          : `You have already claimed this task. Current status: ${existing.status}.`
+      });
+    }
+
+    // Also check freelancer_job_history table so completed/submitted jobs cannot be claimed again
+    let historyMatch = tasksStore.jobHistory.find(
+      h => h.freelancer_id === freelancerId && h.job_id === task_id
+    );
+    if (!historyMatch) {
+      try {
+        const { data: dbHistoryMatch } = await supabase
+          .from(DB_TABLES.FREELANCER_JOB_HISTORY)
+          .select(FREELANCER_JOB_HISTORY_FIELDS.ID)
+          .eq(FREELANCER_JOB_HISTORY_FIELDS.FREELANCER_ID, freelancerId)
+          .eq(FREELANCER_JOB_HISTORY_FIELDS.JOB_ID, task_id)
+          .maybeSingle();
+        if (dbHistoryMatch) historyMatch = dbHistoryMatch;
+      } catch (e) {}
+    }
+    if (historyMatch) {
+      return res.status(400).json({
+        success: false,
+        message: 'You have already completed this job and cannot claim it again.'
       });
     }
 
@@ -168,26 +227,26 @@ export const claimJob = async (req, res, next) => {
       .update({ claimed_quantity: task.claimed_quantity, updated_at: new Date().toISOString() })
       .eq('id', task.id);
 
-    // Assignment expires in 2 hours
+    // Record claim in freelancer_job_history (primary)
+    const nowIso = new Date().toISOString();
     const expiresAt = new Date(Date.now() + 2 * 3600 * 1000).toISOString();
     const assignmentId = uuidv4();
 
-    const dbAssignmentRow = {
-      id: assignmentId,
-      task_id: task.id,
-      freelancer_id: freelancerId,
-      status: 'claimed',
-      claimed_at: new Date().toISOString(),
-      expires_at: expiresAt,
-      created_at: new Date().toISOString()
+    const historyClaimRow = {
+      [FREELANCER_JOB_HISTORY_FIELDS.ID]: assignmentId,
+      [FREELANCER_JOB_HISTORY_FIELDS.FREELANCER_ID]: freelancerId,
+      [FREELANCER_JOB_HISTORY_FIELDS.JOB_ID]: task.id,
+      [FREELANCER_JOB_HISTORY_FIELDS.ASSIGNMENT_ID]: null,
+      [FREELANCER_JOB_HISTORY_FIELDS.STATUS]: 'claimed',
+      [FREELANCER_JOB_HISTORY_FIELDS.CREATED_AT]: nowIso
     };
 
-    const { error: dbAssignErr } = await supabase
-      .from(DB_TABLES.TASK_ASSIGNMENTS)
-      .insert([dbAssignmentRow]);
+    const { error: dbHistErr } = await supabase
+      .from(DB_TABLES.FREELANCER_JOB_HISTORY)
+      .insert([historyClaimRow]);
 
-    if (dbAssignErr) {
-      console.error('[DB task_assignments insert error]', dbAssignErr.message);
+    if (dbHistErr) {
+      console.error('[DB freelancer_job_history insert error]', dbHistErr.message);
       return res.status(500).json({
         success: false,
         message: 'Unable to claim job in database. Please try again.'
@@ -195,7 +254,13 @@ export const claimJob = async (req, res, next) => {
     }
 
     const newAssignment = {
-      ...dbAssignmentRow,
+      id: assignmentId,
+      task_id: task.id,
+      freelancer_id: freelancerId,
+      status: 'claimed',
+      claimed_at: nowIso,
+      expires_at: expiresAt,
+      created_at: nowIso,
       task_title: task.title,
       platform: task.platform,
       reward_per_task: effectiveReward,
@@ -203,12 +268,22 @@ export const claimJob = async (req, res, next) => {
     };
 
     tasksStore.assignments.unshift(newAssignment);
+    tasksStore.jobHistory.unshift(historyClaimRow);
 
     // Update freelancer profile pending count
     if (memoryStore.profiles[freelancerId]) {
       memoryStore.profiles[freelancerId].pending_tasks_count = 
         (memoryStore.profiles[freelancerId].pending_tasks_count || 0) + 1;
     }
+
+    const jobCode = task.task_code || String(task.id).slice(0, 8);
+    await createNotification({
+      userId: freelancerId,
+      title: `Job Claimed [Job ID: #${jobCode}]`,
+      message: `[Job ID: #${jobCode}] You claimed "${task.title}". Please submit your proof to earn ৳${effectiveReward.toFixed(2)}.`,
+      link: '/freelancer',
+      type: 'task'
+    });
 
     return res.status(201).json({
       success: true,
@@ -236,20 +311,25 @@ export const submitProof = async (req, res, next) => {
       a => a.id === assignment_id && a.freelancer_id === freelancerId
     );
     if (!assignment) {
-      const { data: dbAssign } = await supabase
-        .from(DB_TABLES.TASK_ASSIGNMENTS)
+      const { data: dbHist } = await supabase
+        .from(DB_TABLES.FREELANCER_JOB_HISTORY)
         .select('*')
         .eq('id', assignment_id)
         .eq('freelancer_id', freelancerId)
         .maybeSingle();
-      if (dbAssign) {
+
+      if (dbHist) {
         const { data: dbTask } = await supabase
           .from(DB_TABLES.PROMOTION_TASKS)
           .select('title, platform, reward_per_task, target_link')
-          .eq('id', dbAssign.task_id)
+          .eq('id', dbHist.job_id)
           .maybeSingle();
         assignment = {
-          ...dbAssign,
+          id: dbHist.id,
+          task_id: dbHist.job_id,
+          freelancer_id: dbHist.freelancer_id,
+          status: dbHist.status,
+          claimed_at: dbHist.created_at,
           task_title: dbTask?.title || 'Micro Job',
           platform: dbTask?.platform || 'other',
           reward_per_task: dbTask?.reward_per_task || 0,
@@ -307,6 +387,26 @@ export const submitProof = async (req, res, next) => {
       .update({ status: 'submitted' })
       .eq('id', assignment.id);
 
+    const historyRow = {
+      [FREELANCER_JOB_HISTORY_FIELDS.ID]: assignment.id,
+      [FREELANCER_JOB_HISTORY_FIELDS.FREELANCER_ID]: freelancerId,
+      [FREELANCER_JOB_HISTORY_FIELDS.JOB_ID]: assignment.task_id,
+      [FREELANCER_JOB_HISTORY_FIELDS.ASSIGNMENT_ID]: assignment.id,
+      [FREELANCER_JOB_HISTORY_FIELDS.STATUS]: 'submitted',
+      [FREELANCER_JOB_HISTORY_FIELDS.COMPLETED_AT]: new Date().toISOString(),
+      [FREELANCER_JOB_HISTORY_FIELDS.CREATED_AT]: new Date().toISOString()
+    };
+
+    tasksStore.jobHistory.unshift(historyRow);
+
+    try {
+      await supabase
+        .from(DB_TABLES.FREELANCER_JOB_HISTORY)
+        .upsert(historyRow, { onConflict: `${FREELANCER_JOB_HISTORY_FIELDS.FREELANCER_ID},${FREELANCER_JOB_HISTORY_FIELDS.JOB_ID}` });
+    } catch (e) {
+      console.error('[DB freelancer_job_history upsert error]', e.message);
+    }
+
     const newProof = {
       ...dbProofRow,
       task_title: assignment.task_title,
@@ -331,17 +431,209 @@ export const submitProof = async (req, res, next) => {
       }
     }
     if (wallet) {
-      wallet.pending_balance = Number((Number(wallet.pending_balance || 0) + Number(assignment.reward_per_task)).toFixed(2));
+      const beforePending = Number(wallet.pending_balance || 0);
+      const rewardAmt = Number(assignment.reward_per_task || 0);
+      wallet.pending_balance = Number((beforePending + rewardAmt).toFixed(2));
       await supabase
         .from(DB_TABLES.WALLETS)
         .update({ pending_balance: wallet.pending_balance, updated_at: new Date().toISOString() })
         .eq('user_id', freelancerId);
+
+      const pendingTx = {
+        id: uuidv4(),
+        wallet_id: wallet.id,
+        user_id: freelancerId,
+        transaction_type: 'credit',
+        balance_type: 'pending',
+        amount: rewardAmt,
+        fee: 0.00,
+        balance_before: beforePending,
+        balance_after: wallet.pending_balance,
+        reference_type: 'task_pending',
+        reference_id: assignment.task_id,
+        idempotency_key: `PENDING-${proofId}`,
+        description: `Pending reward ৳${rewardAmt.toFixed(2)} for submitted proof: ${assignment.task_title}`,
+        created_at: new Date().toISOString()
+      };
+      walletStore.transactions.unshift(pendingTx);
+      await supabase.from(DB_TABLES.WALLET_TRANSACTIONS).insert([pendingTx]);
+    }
+
+    // Notify ONLY the connected Buyer who owns this campaign, including the Job ID
+    try {
+      let parentTask = tasksStore.tasks.find(t => t.id === assignment.task_id);
+      if (!parentTask) {
+        const { data: dbTask } = await supabase
+          .from(DB_TABLES.PROMOTION_TASKS)
+          .select('id, task_code, order_id, creator_id, title')
+          .eq('id', assignment.task_id)
+          .maybeSingle();
+        if (dbTask) parentTask = dbTask;
+      }
+
+      let orderCode = '';
+      if (parentTask?.order_id) {
+        const localOrd = ordersStore.orders.find(o => o.id === parentTask.order_id);
+        if (localOrd?.order_code) {
+          orderCode = localOrd.order_code;
+        } else {
+          const { data: dbOrd } = await supabase
+            .from(DB_TABLES.BUYER_ORDERS)
+            .select('order_code')
+            .eq('id', parentTask.order_id)
+            .maybeSingle();
+          if (dbOrd?.order_code) orderCode = dbOrd.order_code;
+        }
+      }
+      const jobCode = orderCode || parentTask?.task_code || String(assignment.task_id).slice(0, 8);
+
+      if (parentTask?.creator_id) {
+        await createNotification({
+          userId: parentTask.creator_id,
+          title: `Task Proof Submitted [Job ID: #${jobCode}]`,
+          message: `[Job ID: #${jobCode}] Freelancer @${req.user.username} submitted proof for "${assignment.task_title}" (৳${Number(assignment.reward_per_task).toFixed(2)}). Please review and approve or reject.`,
+          link: '/buyer',
+          type: 'proof_submitted'
+        });
+      }
+    } catch (notifErr) {
+      console.error('[Buyer Proof Notification Error]', notifErr.message);
     }
 
     return res.status(201).json({
       success: true,
-      message: 'Proof submitted successfully! Buyer or Admin will review your submission and release reward.',
+      message: 'Proof submitted successfully! Reward added to Pending Balance until Buyer or Admin approves.',
       proof: newProof
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Freelancer Appeals a Rejected Task Proof
+ * Marks the proof/assignment as 'appealed' and notifies Admin for final review.
+ */
+export const appealRejectedProof = async (req, res, next) => {
+  try {
+    const freelancerId = req.user.id;
+    const { assignment_id, task_id, reason } = req.body;
+    const cleanReason = String(reason || '').trim();
+
+    if ((!assignment_id && !task_id) || !cleanReason) {
+      return res.status(400).json({
+        success: false,
+        message: 'Assignment ID and an appeal reason are required.'
+      });
+    }
+
+    let proof = tasksStore.proofs.find(
+      p => (p.assignment_id === assignment_id || (task_id && p.task_id === task_id)) && p.freelancer_id === freelancerId
+    );
+    if (!proof && assignment_id) {
+      const { data: dbProof } = await supabase
+        .from(DB_TABLES.TASK_PROOFS)
+        .select('*')
+        .eq('assignment_id', assignment_id)
+        .eq('freelancer_id', freelancerId)
+        .maybeSingle();
+      if (dbProof) proof = dbProof;
+    }
+    if (!proof && task_id) {
+      const { data: dbProofByTask } = await supabase
+        .from(DB_TABLES.TASK_PROOFS)
+        .select('*')
+        .eq('task_id', task_id)
+        .eq('freelancer_id', freelancerId)
+        .maybeSingle();
+      if (dbProofByTask) proof = dbProofByTask;
+    }
+    if (!proof && assignment_id) {
+      const { data: histRow } = await supabase
+        .from(DB_TABLES.FREELANCER_JOB_HISTORY)
+        .select('job_id, assignment_id')
+        .eq('id', assignment_id)
+        .eq('freelancer_id', freelancerId)
+        .maybeSingle();
+      if (histRow) {
+        const { data: dbProofFromHist } = await supabase
+          .from(DB_TABLES.TASK_PROOFS)
+          .select('*')
+          .eq('task_id', histRow.job_id)
+          .eq('freelancer_id', freelancerId)
+          .maybeSingle();
+        if (dbProofFromHist) proof = dbProofFromHist;
+      }
+    }
+
+    if (!proof) {
+      return res.status(404).json({ success: false, message: 'Task proof record not found.' });
+    }
+
+    if (proof.status !== 'rejected') {
+      return res.status(400).json({
+        success: false,
+        message: `Only rejected proofs can be appealed. Current status: ${proof.status}.`
+      });
+    }
+
+    const appealFeedback = `[APPEAL BY @${req.user.username}]: ${cleanReason}`;
+    await supabase
+      .from(DB_TABLES.TASK_PROOFS)
+      .update({ status: 'appealed', admin_feedback: appealFeedback })
+      .eq('id', proof.id);
+
+    await supabase
+      .from(DB_TABLES.FREELANCER_JOB_HISTORY)
+      .update({ [FREELANCER_JOB_HISTORY_FIELDS.STATUS]: 'appealed' })
+      .eq(FREELANCER_JOB_HISTORY_FIELDS.FREELANCER_ID, freelancerId)
+      .eq(FREELANCER_JOB_HISTORY_FIELDS.JOB_ID, proof.task_id);
+
+    proof.status = 'appealed';
+    proof.admin_feedback = appealFeedback;
+
+    const assign = tasksStore.assignments.find(a => a.id === proof.assignment_id || a.task_id === proof.task_id);
+    if (assign) assign.status = 'appealed';
+
+    const hist = tasksStore.jobHistory.find(
+      h => h.freelancer_id === freelancerId && h.job_id === proof.task_id
+    );
+    if (hist) hist.status = 'appealed';
+
+    let jobCode = String(proof.task_id).slice(0, 8);
+    let taskTitle = proof.task_title || assign?.task_title || 'Micro Job';
+    try {
+      const { data: dbTask } = await supabase
+        .from(DB_TABLES.PROMOTION_TASKS)
+        .select('title, task_code, order_id')
+        .eq('id', proof.task_id)
+        .maybeSingle();
+      if (dbTask) {
+        taskTitle = dbTask.title || taskTitle;
+        if (dbTask.order_id) {
+          const { data: dbOrd } = await supabase
+            .from(DB_TABLES.BUYER_ORDERS)
+            .select('order_code')
+            .eq('id', dbTask.order_id)
+            .maybeSingle();
+          if (dbOrd?.order_code) jobCode = dbOrd.order_code;
+        } else if (dbTask.task_code) {
+          jobCode = dbTask.task_code;
+        }
+      }
+    } catch (e) {}
+
+    await notifyAllAdmins({
+      title: `Proof Appeal Submitted [Job ID: #${jobCode}]`,
+      message: `[Job ID: #${jobCode}] @${req.user.username} appealed the rejection of "${taskTitle}". Reason: "${cleanReason}"`,
+      link: '/admin',
+      type: 'task'
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Appeal submitted! Admin has been notified and will review your proof.',
+      proof
     });
   } catch (err) {
     next(err);
@@ -386,17 +678,45 @@ export const postPromotionTask = async (req, res, next) => {
     const unitPrice = rate ? Number(rate.buyer_unit_price) : 1.50;
     const totalCost = Number((qty * unitPrice).toFixed(2));
 
-    const wallet = memoryStore.wallets[freelancerId] || { promotion_balance: 0 };
-    if (Number(wallet.promotion_balance) < totalCost) {
+    let wallet = memoryStore.wallets[freelancerId];
+    if (!wallet) {
+      const { data: dbWallet } = await supabase
+        .from(DB_TABLES.WALLETS)
+        .select('*')
+        .eq('user_id', freelancerId)
+        .maybeSingle();
+      if (dbWallet) {
+        wallet = dbWallet;
+        memoryStore.wallets[freelancerId] = dbWallet;
+      }
+    }
+
+    if (!wallet || Number(wallet.promotion_balance || 0) < totalCost) {
       return res.status(400).json({
         success: false,
-        message: `Insufficient Promotion Balance. Required: ৳${totalCost}, Available: ৳${wallet.promotion_balance}.`
+        message: `Insufficient Promotion Balance. Required: ৳${totalCost.toFixed(2)}, Available: ৳${Number(wallet?.promotion_balance || 0).toFixed(2)}.`
       });
     }
 
-    // Deduct from Promotion Balance via Immutable Ledger
-    const balanceBefore = Number(wallet.promotion_balance);
-    wallet.promotion_balance = Number((balanceBefore - totalCost).toFixed(2));
+    // Deduct from Promotion Balance via Immutable Ledger (Memory + Supabase DB)
+    const balanceBefore = Number(wallet.promotion_balance || 0);
+    const newPromoBalance = Number((balanceBefore - totalCost).toFixed(2));
+    const nowIso = new Date().toISOString();
+
+    const { error: walletUpdateErr } = await supabase
+      .from(DB_TABLES.WALLETS)
+      .update({ promotion_balance: newPromoBalance, updated_at: nowIso })
+      .eq('user_id', freelancerId);
+
+    if (walletUpdateErr) {
+      console.error('[Promo Wallet Deduct Error]', walletUpdateErr.message);
+      return res.status(500).json({
+        success: false,
+        message: 'Unable to deduct Promotion Balance from database. Please try again.'
+      });
+    }
+
+    wallet.promotion_balance = newPromoBalance;
 
     const taskId = uuidv4();
     const taskCode = 'TSK-' + Math.floor(100000 + Math.random() * 900000);
@@ -404,29 +724,30 @@ export const postPromotionTask = async (req, res, next) => {
 
     const tx = {
       id: uuidv4(),
-      wallet_id: wallet.id || uuidv4(),
+      wallet_id: wallet.id,
       user_id: freelancerId,
       transaction_type: 'debit',
       balance_type: 'promotion',
       amount: totalCost,
       fee: 0.00,
       balance_before: balanceBefore,
-      balance_after: wallet.promotion_balance,
+      balance_after: newPromoBalance,
       reference_type: 'promotion_boost',
-      reference_id: taskCode,
+      reference_id: taskId,
       idempotency_key: idempotencyKey,
-      description: `Used ৳${totalCost} Promotion Balance to post campaign #${taskCode} (${title})`,
-      created_at: new Date().toISOString()
+      description: `Used ৳${totalCost.toFixed(2)} Promotion Balance to post campaign #${taskCode} (${title})`,
+      created_at: nowIso
     };
 
     walletStore.transactions.unshift(tx);
+    await supabase.from(DB_TABLES.WALLET_TRANSACTIONS).insert([tx]);
 
     const newTask = {
       id: taskId,
       task_code: taskCode,
       creator_id: freelancerId,
       creator_type: 'freelancer_promo',
-      platform,
+      platform: platform.toLowerCase(),
       task_type,
       title,
       target_link,
@@ -438,10 +759,36 @@ export const postPromotionTask = async (req, res, next) => {
       proof_instructions,
       deadline: new Date(Date.now() + 7 * 86400000).toISOString(),
       status: 'pending_approval',
-      created_at: new Date().toISOString()
+      created_at: nowIso,
+      updated_at: nowIso
     };
 
+    const { error: taskInsertErr } = await supabase
+      .from(DB_TABLES.PROMOTION_TASKS)
+      .insert([newTask]);
+
+    if (taskInsertErr) {
+      console.error('[Promo Task DB Insert Error]', taskInsertErr.message);
+      // Rollback promotion balance if task insert fails
+      wallet.promotion_balance = balanceBefore;
+      await supabase
+        .from(DB_TABLES.WALLETS)
+        .update({ promotion_balance: balanceBefore, updated_at: new Date().toISOString() })
+        .eq('user_id', freelancerId);
+      return res.status(500).json({
+        success: false,
+        message: 'Unable to save campaign to database. Your Promotion Balance was not deducted.'
+      });
+    }
+
     tasksStore.tasks.unshift(newTask);
+
+    await notifyAllAdmins({
+      title: 'New Freelancer Promo Campaign',
+      message: `@${req.user.username} posted campaign #${taskCode} ("${title}") using ৳${totalCost.toFixed(2)} Promotion Balance. Approve it in Orders & Tasks.`,
+      link: '/admin',
+      type: 'promo_campaign_created'
+    });
 
     return res.status(201).json({
       success: true,
@@ -460,11 +807,11 @@ export const postPromotionTask = async (req, res, next) => {
 export const getMyTasks = async (req, res, next) => {
   try {
     const freelancerId = req.user.id;
-    const { data: dbAssignments, error: dbErr } = await supabase
-      .from(DB_TABLES.TASK_ASSIGNMENTS)
+    const { data: dbHistory, error: histErr } = await supabase
+      .from(DB_TABLES.FREELANCER_JOB_HISTORY)
       .select('*')
-      .eq('freelancer_id', freelancerId)
-      .order('created_at', { ascending: false });
+      .eq(FREELANCER_JOB_HISTORY_FIELDS.FREELANCER_ID, freelancerId)
+      .order(FREELANCER_JOB_HISTORY_FIELDS.CREATED_AT, { ascending: false });
 
     const { data: dbTasks } = await supabase
       .from(DB_TABLES.PROMOTION_TASKS)
@@ -479,8 +826,16 @@ export const getMyTasks = async (req, res, next) => {
       .select('*')
       .eq('freelancer_id', freelancerId);
 
-    const userAssignments = !dbErr && dbAssignments
-      ? dbAssignments
+    const userAssignments = !histErr && dbHistory
+      ? dbHistory.map(h => ({
+          id: h.assignment_id || h.id,
+          history_id: h.id,
+          task_id: h.job_id,
+          freelancer_id: h.freelancer_id,
+          status: h.status,
+          claimed_at: h.created_at,
+          created_at: h.created_at
+        }))
       : tasksStore.assignments.filter(a => a.freelancer_id === freelancerId);
 
     const proofsSource = dbProofs || tasksStore.proofs;
